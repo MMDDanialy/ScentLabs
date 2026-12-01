@@ -2,7 +2,9 @@ import type {
   BalanceReport,
   BlendSelection,
   FacetProfile,
+  FragranceAtmosphere,
   FragranceNote,
+  FragranceOccasion,
   MatchApiResponse,
   MatchedNoteDetail,
   MatchResult,
@@ -14,6 +16,7 @@ import type {
   PerfumeGender,
   ReferencePerfume,
 } from '../types/fragrance';
+import { evaluatePerfumeContext } from './contextRecommendationEngine';
 import { computeBalanceReport, normalizeBlend } from './formulationEngine';
 import { NoteNormalizer } from './noteNormalization';
 
@@ -271,6 +274,8 @@ export function buildCatalogIndex(
 export interface MatchQueryOptions {
   limit?: number;
   gender?: PerfumeGender | 'all';
+  occasion?: FragranceOccasion;
+  atmosphere?: FragranceAtmosphere;
 }
 
 export function matchCompositionAgainstCatalog(
@@ -282,6 +287,8 @@ export function matchCompositionAgainstCatalog(
 ): MatchApiResponse {
   const limit = clamp(options.limit ?? 8, 5, 12);
   const activeGenderFilter: PerfumeGender | 'all' = options.gender ?? 'all';
+  const activeOccasion = options.occasion;
+  const activeAtmosphere = options.atmosphere;
   const entries = normalizeBlend(selection, notes);
   const totalCatalogCount = index.perfumes.length;
 
@@ -876,6 +883,8 @@ export function matchCompositionAgainstCatalog(
       facetProximity: Math.round(facetProximity * 100),
     };
 
+    const contextEval = evaluatePerfumeContext(perfume, activeOccasion, activeAtmosphere);
+
     const candidateResult: MatchResult = {
       perfume,
       similarityScore,
@@ -895,6 +904,16 @@ export function matchCompositionAgainstCatalog(
       keyDifferences,
       explanation,
       scoreBreakdown,
+      ...(contextEval
+        ? {
+            contextCompatibility: contextEval.contextCompatibility,
+            occasionCompatibility: contextEval.occasionCompatibility,
+            atmosphereCompatibility: contextEval.atmosphereCompatibility,
+            occasionReason: contextEval.occasionReason,
+            atmosphereReason: contextEval.atmosphereReason,
+            verifiedContextFacts: contextEval.verifiedFacts,
+          }
+        : {}),
     };
 
     if (
@@ -909,7 +928,39 @@ export function matchCompositionAgainstCatalog(
     }
   }
 
+  const hasActiveContext = Boolean(activeOccasion || activeAtmosphere);
+  const rankScoreFor = (m: MatchResult) => {
+    if (!hasActiveContext) return m.similarityScore;
+    const groupBonus =
+      m.contextCompatibility === 'primary'
+        ? 4.5
+        : m.contextCompatibility === 'secondary'
+        ? -2.5
+        : 0;
+    const occBonus =
+      m.occasionCompatibility === 'strong'
+        ? 2.2
+        : m.occasionCompatibility === 'moderate'
+        ? 0.5
+        : m.occasionCompatibility === 'weak'
+        ? -2.2
+        : 0;
+    const atmBonus =
+      m.atmosphereCompatibility === 'strong'
+        ? 2.2
+        : m.atmosphereCompatibility === 'moderate'
+        ? 0.5
+        : m.atmosphereCompatibility === 'weak'
+        ? -2.2
+        : 0;
+    return m.similarityScore + groupBonus + occBonus + atmBonus;
+  };
+
   scored.sort((a, b) => {
+    const rankDiff = rankScoreFor(b) - rankScoreFor(a);
+    if (Math.abs(rankDiff) > 0.01) {
+      return rankDiff;
+    }
     if (b.similarityScore !== a.similarityScore) {
       return b.similarityScore - a.similarityScore;
     }
@@ -929,6 +980,12 @@ export function matchCompositionAgainstCatalog(
     (m) => m.matchTier === 'strong' || m.matchTier === 'moderate'
   );
   const exploratoryMatches = topMatches.filter((m) => m.matchTier === 'exploratory');
+  const primaryMatches = hasActiveContext
+    ? topMatches.filter((m) => m.contextCompatibility === 'primary')
+    : strongMatches;
+  const secondaryMatches = hasActiveContext
+    ? topMatches.filter((m) => m.contextCompatibility !== 'primary')
+    : exploratoryMatches;
 
   const topScore = topMatches[0]?.similarityScore ?? 0;
   const lowMatchNotice =
@@ -940,6 +997,10 @@ export function matchCompositionAgainstCatalog(
     matches: topMatches,
     strongMatches,
     exploratoryMatches,
+    primaryMatches,
+    secondaryMatches,
+    activeOccasion,
+    activeAtmosphere,
     lowMatchNotice,
     searchedCount: totalCatalogCount,
     candidateCount: candidateIndices.length,

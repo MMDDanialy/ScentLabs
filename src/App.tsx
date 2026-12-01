@@ -3,9 +3,13 @@ import { Monitor, Moon, Sun } from 'lucide-react';
 import { AdminCatalogModal } from './components/AdminCatalogModal';
 import { ApothecaryLab } from './components/ApothecaryLab';
 import { DiscoveryFlow } from './components/DiscoveryFlow';
+import { FragranceEvaluationPage } from './components/FragranceEvaluationPage';
+import { FragranceLibraryPage } from './components/FragranceLibraryPage';
 import { LibraryDrawerOrModal } from './components/LibraryDrawerOrModal';
 import { RevealAndPassport } from './components/RevealAndPassport';
 import { FRAGRANCE_NOTES } from './data/catalog';
+import { mapPerfumeToAtelierBlend } from './engine/atelierMappingEngine';
+import { evaluateComposition } from './engine/evaluationEngine';
 import {
   computeBalanceReport,
   deriveMoodAndSeasons,
@@ -20,11 +24,13 @@ import { useTheme, type ThemePreference } from './theme/ThemeContext';
 import type {
   AppStage,
   AtelierPreset,
+  AtelierReferenceContext,
   BlendSelection,
   CatalogStats,
   MatchApiResponse,
   PassportData,
   PerfumeGender,
+  ReferencePerfume,
   ScentProfile,
 } from './types/fragrance';
 
@@ -147,6 +153,8 @@ export default function App() {
 
   const [libraryItems, setLibraryItems] = useState<PassportData[]>(() => loadSavedLibrary());
   const [isLibraryOpen, setIsLibraryOpen] = useState(false);
+  const [selectedLibraryPerfumeId, setSelectedLibraryPerfumeId] = useState<string | null>(null);
+  const [referenceContext, setReferenceContext] = useState<AtelierReferenceContext | null>(null);
 
   const fetchCatalogSummary = useCallback(async () => {
     try {
@@ -174,6 +182,10 @@ export default function App() {
 
   const entries = useMemo(() => normalizeBlend(selection, FRAGRANCE_NOTES), [selection]);
   const balance = useMemo(() => computeBalanceReport(selection, FRAGRANCE_NOTES), [selection]);
+  const evaluationReport = useMemo(
+    () => evaluateComposition(selection, FRAGRANCE_NOTES, scentProfile),
+    [selection, scentProfile]
+  );
 
   const commitBlend = useCallback((next: BlendSelection) => {
     const prev = selectionRef.current;
@@ -243,6 +255,7 @@ export default function App() {
   const handleApplyProfileAndEnter = useCallback(
     (profile: ScentProfile, starterBlend: BlendSelection) => {
       setScentProfile(profile);
+      setReferenceContext(null);
       setHistory([]);
       setRedoHistory([]);
       selectionRef.current = starterBlend;
@@ -261,7 +274,28 @@ export default function App() {
   const handleLoadPreset = useCallback(
     (preset: AtelierPreset) => {
       const copy = { ...preset.selection };
+      setReferenceContext(null);
       commitBlend(copy);
+      setStage('lab');
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    },
+    [commitBlend]
+  );
+
+  const handleOpenPerfumeInLibrary = useCallback((perfumeId: string) => {
+    setSelectedLibraryPerfumeId(perfumeId);
+    setStage('library');
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }, []);
+
+  const handleOpenPerfumeInAtelier = useCallback(
+    (perfume: ReferencePerfume) => {
+      const { selection: mappedSelection, context } = mapPerfumeToAtelierBlend(
+        perfume,
+        FRAGRANCE_NOTES
+      );
+      setReferenceContext(context);
+      commitBlend(mappedSelection);
       setStage('lab');
       window.scrollTo({ top: 0, behavior: 'instant' });
     },
@@ -418,7 +452,13 @@ export default function App() {
       const res = await fetch('/api/match', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ selection, limit: 8, gender: 'all' }),
+        body: JSON.stringify({
+          selection,
+          limit: 8,
+          gender: 'all',
+          occasion: scentProfile?.occasion,
+          atmosphere: scentProfile?.atmosphere,
+        }),
       });
 
       if (!res.ok) {
@@ -442,6 +482,8 @@ export default function App() {
           candidateCount: matchPayload.candidateCount,
           genderFilteredCount: matchPayload.genderFilteredCount,
           activeGenderFilter: matchPayload.activeGenderFilter ?? 'all',
+          activeOccasion: matchPayload.activeOccasion ?? scentProfile?.occasion,
+          activeAtmosphere: matchPayload.activeAtmosphere ?? scentProfile?.atmosphere,
           lowMatchNotice: matchPayload.lowMatchNotice,
           attributionName: matchPayload.attribution.name,
           attributionUrl: matchPayload.attribution.url,
@@ -476,6 +518,7 @@ export default function App() {
     balance,
     entries,
     selection,
+    scentProfile,
     locale,
     dict.reveal.defaultAlchemist,
     dict.reveal.matchErrorFallback,
@@ -502,6 +545,8 @@ export default function App() {
             selection: activeSelection,
             limit: 8,
             gender: nextGender,
+            occasion: scentProfile?.occasion ?? activePassport.matchSummary?.activeOccasion,
+            atmosphere: scentProfile?.atmosphere ?? activePassport.matchSummary?.activeAtmosphere,
           }),
         });
         if (!res.ok) {
@@ -519,6 +564,14 @@ export default function App() {
               candidateCount: matchPayload.candidateCount,
               genderFilteredCount: matchPayload.genderFilteredCount,
               activeGenderFilter: matchPayload.activeGenderFilter ?? nextGender,
+              activeOccasion:
+                matchPayload.activeOccasion ??
+                scentProfile?.occasion ??
+                current.matchSummary?.activeOccasion,
+              activeAtmosphere:
+                matchPayload.activeAtmosphere ??
+                scentProfile?.atmosphere ??
+                current.matchSummary?.activeAtmosphere,
               lowMatchNotice: matchPayload.lowMatchNotice,
               attributionName: matchPayload.attribution.name,
               attributionUrl: matchPayload.attribution.url,
@@ -532,7 +585,7 @@ export default function App() {
         setIsMatchingGender(false);
       }
     },
-    [activePassport, dict.reveal.matchErrorFallback]
+    [activePassport, scentProfile, dict.reveal.matchErrorFallback]
   );
 
   const handleSaveToLibrary = useCallback(() => {
@@ -671,7 +724,7 @@ export default function App() {
 
           {/* Zone 2: Clean single-line navigation links */}
           <nav
-            className="hidden lg:flex items-center gap-6 text-sm font-medium"
+            className="hidden lg:flex items-center gap-5 text-sm font-medium"
             aria-label={dict.nav.primaryAria}
           >
             <button
@@ -687,7 +740,23 @@ export default function App() {
             </button>
             <button
               type="button"
+              onClick={() => {
+                setSelectedLibraryPerfumeId(null);
+                setStage('library');
+              }}
+              data-testid="nav-fragrance-library"
+              className={`whitespace-nowrap shrink-0 transition-colors cursor-pointer pb-0.5 ${
+                stage === 'library'
+                  ? 'text-[var(--vpl-accent)] border-b border-[var(--vpl-accent)]'
+                  : 'text-[var(--vpl-text-body)] hover:text-[var(--vpl-text)]'
+              }`}
+            >
+              {dict.nav.fragranceLibrary}
+            </button>
+            <button
+              type="button"
               onClick={() => setStage('lab')}
+              data-testid="nav-lab"
               className={`whitespace-nowrap shrink-0 transition-colors cursor-pointer pb-0.5 ${
                 stage === 'lab'
                   ? 'text-[var(--vpl-accent)] border-b border-[var(--vpl-accent)]'
@@ -695,6 +764,18 @@ export default function App() {
               }`}
             >
               {dict.nav.lab}
+            </button>
+            <button
+              type="button"
+              onClick={() => setStage('evaluation')}
+              data-testid="nav-evaluation"
+              className={`whitespace-nowrap shrink-0 transition-colors cursor-pointer pb-0.5 ${
+                stage === 'evaluation'
+                  ? 'text-[var(--vpl-accent)] border-b border-[var(--vpl-accent)]'
+                  : 'text-[var(--vpl-text-body)] hover:text-[var(--vpl-text)]'
+              }`}
+            >
+              {dict.nav.evaluation}
             </button>
             <button
               type="button"
@@ -798,12 +879,13 @@ export default function App() {
 
         {/* Compact mobile/tablet stage nav row */}
         <nav
-          className="lg:hidden border-t border-[var(--vpl-border-subtle)] px-4 h-10 flex items-center justify-around text-xs font-medium"
+          className="lg:hidden border-t border-[var(--vpl-border-subtle)] px-2 h-10 flex items-center justify-around text-[11px] font-medium overflow-x-auto gap-2"
           aria-label={dict.nav.mobileAria}
         >
           <button
             type="button"
             onClick={() => setStage('discovery')}
+            data-testid="mobile-nav-discovery"
             className={`whitespace-nowrap cursor-pointer ${
               stage === 'discovery'
                 ? 'text-[var(--vpl-accent)] font-semibold'
@@ -814,7 +896,23 @@ export default function App() {
           </button>
           <button
             type="button"
+            onClick={() => {
+              setSelectedLibraryPerfumeId(null);
+              setStage('library');
+            }}
+            data-testid="mobile-nav-fragrance-library"
+            className={`whitespace-nowrap cursor-pointer ${
+              stage === 'library'
+                ? 'text-[var(--vpl-accent)] font-semibold'
+                : 'text-[var(--vpl-text-muted)]'
+            }`}
+          >
+            {dict.nav.fragranceLibraryShort}
+          </button>
+          <button
+            type="button"
             onClick={() => setStage('lab')}
+            data-testid="mobile-nav-lab"
             className={`whitespace-nowrap cursor-pointer ${
               stage === 'lab' ? 'text-[var(--vpl-accent)] font-semibold' : 'text-[var(--vpl-text-muted)]'
             }`}
@@ -823,11 +921,24 @@ export default function App() {
           </button>
           <button
             type="button"
+            onClick={() => setStage('evaluation')}
+            data-testid="mobile-nav-evaluation"
+            className={`whitespace-nowrap cursor-pointer ${
+              stage === 'evaluation'
+                ? 'text-[var(--vpl-accent)] font-semibold'
+                : 'text-[var(--vpl-text-muted)]'
+            }`}
+          >
+            {dict.nav.evaluationShort}
+          </button>
+          <button
+            type="button"
             onClick={() => {
               if (activePassport) setStage('reveal');
               else if (balance.totalDrops > 0) void handleReveal();
             }}
             disabled={!activePassport && balance.totalDrops === 0}
+            data-testid="mobile-nav-reveal"
             className={`whitespace-nowrap cursor-pointer disabled:opacity-40 ${
               stage === 'reveal'
                 ? 'text-[var(--vpl-accent)] font-semibold'
@@ -849,12 +960,22 @@ export default function App() {
           />
         )}
 
+        {stage === 'library' && (
+          <FragranceLibraryPage
+            selectedPerfumeId={selectedLibraryPerfumeId}
+            onSelectPerfumeId={setSelectedLibraryPerfumeId}
+            onOpenInAtelier={handleOpenPerfumeInAtelier}
+          />
+        )}
+
         {stage === 'lab' && (
           <ApothecaryLab
             selection={selection}
             entries={entries}
             balance={balance}
             scentProfile={scentProfile}
+            referenceContext={referenceContext}
+            evaluationReport={evaluationReport}
             canUndo={history.length > 0}
             canRedo={redoHistory.length > 0}
             onAdjustNote={handleAdjustNote}
@@ -863,13 +984,36 @@ export default function App() {
             onRedo={handleRedo}
             onReset={handleReset}
             onLoadPreset={handleLoadPreset}
+            onOpenEvaluation={() => {
+              setStage('evaluation');
+              window.scrollTo({ top: 0, behavior: 'instant' });
+            }}
+            onDismissReferenceContext={() => setReferenceContext(null)}
             onReveal={() => void handleReveal()}
+          />
+        )}
+
+        {stage === 'evaluation' && (
+          <FragranceEvaluationPage
+            selection={selection}
+            balance={balance}
+            report={evaluationReport}
+            scentProfile={scentProfile}
+            onReturnToLab={() => {
+              setStage('lab');
+              window.scrollTo({ top: 0, behavior: 'instant' });
+            }}
+            onGoToDiscovery={() => {
+              setStage('discovery');
+              window.scrollTo({ top: 0, behavior: 'instant' });
+            }}
           />
         )}
 
         {stage === 'reveal' && activePassport && (
           <RevealAndPassport
             passport={activePassport}
+            scentProfile={scentProfile}
             isDistilling={isDistilling}
             isCritiqueLoading={isCritiqueLoading}
             isMatchingGender={isMatchingGender}
@@ -888,6 +1032,7 @@ export default function App() {
             onRegenerateCritique={() => void fetchOptionalAiCritique(activePassport, true)}
             onRetryMatch={() => void handleReveal()}
             onSaveToLibrary={handleSaveToLibrary}
+            onOpenPerfumeInLibrary={handleOpenPerfumeInLibrary}
             onReturnToLab={() => {
               setStage('lab');
               window.scrollTo({ top: 0, behavior: 'instant' });

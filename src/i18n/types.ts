@@ -1,6 +1,10 @@
 import type {
   AtelierMood,
+  ContextCompatibilityLevel,
   DataCompletenessStatus,
+  EvaluationLabel,
+  FragranceAtmosphere,
+  FragranceOccasion,
   GenderClassificationSource,
   IntensityPreference,
   MaterialColorConfidence,
@@ -37,7 +41,11 @@ export interface TranslationResource {
   nav: {
     discovery: string;
     discoveryShort: string;
+    fragranceLibrary: string;
+    fragranceLibraryShort: string;
     lab: string;
+    evaluation: string;
+    evaluationShort: string;
     reveal: string;
     revealShort: string;
     savedLibrary: string;
@@ -87,11 +95,17 @@ export interface TranslationResource {
     step2Title: string;
     step3Title: string;
     step4Title: string;
+    step5Title: string;
+    occasionHint: string;
+    atmosphereHint: string;
     tempOptions: Record<TemperaturePreference, string>;
     intensityOptions: Record<IntensityPreference, string>;
+    occasionOptions: Record<FragranceOccasion, { label: string; subtitle: string }>;
+    atmosphereOptions: Record<FragranceAtmosphere, { label: string; subtitle: string }>;
     moodOptions: Record<AtelierMood, { label: string; subtitle: string }>;
     botanicalImgAlt: string;
     profileCardEyebrow: string;
+    contextSummaryLine: string;
     recommendedPalette: string;
     applyProfileCta: string;
     startEmptyCta: string;
@@ -166,6 +180,17 @@ export interface TranslationResource {
     opticalDensityLabel: string;
     colorProvenanceTitle: string;
     colorProvenanceDetail: string;
+    evalSummaryTitle: string;
+    evalSummaryOpenReport: string;
+    evalStructuralShort: string;
+    evalHarmonyShort: string;
+    evalPerformanceShort: string;
+    evalPersonalFitShort: string;
+    evalEmptyHint: string;
+    remixBannerTitle: string;
+    remixBannerDismiss: string;
+    remixMappedLabel: string;
+    remixUnmappedLabel: string;
   };
   reveal: {
     distillingEyebrow: string;
@@ -265,6 +290,106 @@ export interface TranslationResource {
     savedToLibrary: string;
     lowMatchNotice: string;
     yearUnrecorded: string;
+    primaryContextHeading: string;
+    secondaryContextHeading: string;
+    primaryContextSub: string;
+    secondaryContextSub: string;
+    olfactoryBadge: string;
+    occasionBadge: string;
+    atmosphereBadge: string;
+    contextLevels: Record<ContextCompatibilityLevel, string>;
+    openInLibrary: string;
+    passportTopMatchesTitle: string;
+    passportDnaTitle: string;
+    passportPreferredFamiliesTitle: string;
+    passportPreferredNotesTitle: string;
+    passportStylisticTitle: string;
+    passportClickToInspect: string;
+  };
+  evaluationPage: {
+    eyebrow: string;
+    title: string;
+    subtitle: string;
+    returnToLab: string;
+    refreshSpecialist: string;
+    refreshingSpecialist: string;
+    emptyTitle: string;
+    emptyDescription: string;
+    goToLab: string;
+    dimStructural: string;
+    dimHarmony: string;
+    dimPerformance: string;
+    labels: Record<EvaluationLabel, string>;
+    strengthsTitle: string;
+    weaknessesTitle: string;
+    methodologyTitle: string;
+    volatilityLabel: string;
+    tenacityProxyLabel: string;
+    intensityLabel: string;
+    concentrationNoteTitle: string;
+    intentionalityTitle: string;
+    specialistTitle: string;
+    worksWellTitle: string;
+    risksTitle: string;
+    dominantMaterialsTitle: string;
+    underrepresentedTitle: string;
+    conflictsTitle: string;
+    limitationsTitle: string;
+    recommendationsTitle: string;
+    recommendationsNonMutatingNote: string;
+    actions: {
+      increase: string;
+      decrease: string;
+      introduce: string;
+      rebalance: string;
+    };
+    personalFitTitle: string;
+    personalFitIndependentBadge: string;
+    personalFitNoProfileCta: string;
+    matchedPrefsTitle: string;
+    divergentPrefsTitle: string;
+    aiSpecialistTitle: string;
+  };
+  fragranceLibrary: {
+    eyebrow: string;
+    title: string;
+    subtitle: string;
+    searchPlaceholder: string;
+    searchAria: string;
+    allHouses: string;
+    houseFilterAria: string;
+    allFamilies: string;
+    familyFilterAria: string;
+    allNotes: string;
+    noteFilterAria: string;
+    clearFilters: string;
+    resultsCount: string;
+    loading: string;
+    loadError: string;
+    emptyTitle: string;
+    emptyDescription: string;
+    inspectProfile: string;
+    openInAtelier: string;
+    backToLibrary: string;
+    verifiedBottleBadge: string;
+    atelierIllustrationBadge: string;
+    houseInfoTitle: string;
+    houseFounded: string;
+    houseCountry: string;
+    houseType: string;
+    timesOfDayTitle: string;
+    seasonsTitle: string;
+    timeLabels: Record<string, string>;
+    seasonLabels: Record<string, string>;
+    accordsTitle: string;
+    pyramidTitle: string;
+    flatNotesTitle: string;
+    provenanceTitle: string;
+    openSourceRecord: string;
+    remixDisclaimer: string;
+    prevPage: string;
+    nextPage: string;
+    pageIndicator: string;
   };
   library: {
     eyebrow: string;
@@ -371,5 +496,9 @@ export interface TranslationResource {
     summaryPyramid: string;
     summaryClosest: string;
     summaryNote: string;
+    dnaHeader: string;
+    topMatchesHeader: string;
+    preferredFamiliesHeader: string;
+    stylisticHeader: string;
   };
 }

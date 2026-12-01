@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
   CheckCircle2,
   FlaskConical,
   Minus,
@@ -8,15 +9,20 @@ import {
   Redo2,
   RotateCcw,
   Search,
+  Sparkles,
   Trash2,
   Undo2,
+  X,
 } from 'lucide-react';
 import { ATELIER_PRESETS, FRAGRANCE_NOTES, OLFACTORY_FAMILIES } from '../data/catalog';
 import { useI18n } from '../i18n/I18nContext';
+import { getLocalizedEvaluationLabel } from '../i18n/engineLocalization';
 import type {
   AtelierPreset,
+  AtelierReferenceContext,
   BalanceReport,
   BlendSelection,
+  FormulationEvaluationReport,
   NormalizedNoteEntry,
   NoteLayer,
   OlfactoryFamily,
@@ -29,6 +35,8 @@ interface ApothecaryLabProps {
   entries: NormalizedNoteEntry[];
   balance: BalanceReport;
   scentProfile: ScentProfile | null;
+  referenceContext: AtelierReferenceContext | null;
+  evaluationReport: FormulationEvaluationReport;
   canUndo: boolean;
   canRedo: boolean;
   onAdjustNote: (noteId: string, delta: number) => void;
@@ -37,6 +45,8 @@ interface ApothecaryLabProps {
   onRedo: () => void;
   onReset: () => void;
   onLoadPreset: (preset: AtelierPreset) => void;
+  onOpenEvaluation: () => void;
+  onDismissReferenceContext: () => void;
   onReveal: () => void;
 }
 
@@ -45,6 +55,8 @@ export const ApothecaryLab: React.FC<ApothecaryLabProps> = ({
   entries,
   balance,
   scentProfile,
+  referenceContext,
+  evaluationReport,
   canUndo,
   canRedo,
   onAdjustNote,
@@ -53,9 +65,12 @@ export const ApothecaryLab: React.FC<ApothecaryLabProps> = ({
   onRedo,
   onReset,
   onLoadPreset,
+  onOpenEvaluation,
+  onDismissReferenceContext,
   onReveal,
 }) => {
   const {
+    locale,
     dict,
     t,
     formatNumber,
@@ -195,6 +210,61 @@ export const ApothecaryLab: React.FC<ApothecaryLabProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Reference Remix Study Banner (when opened from Fragrance Library) */}
+      {referenceContext && (
+        <div
+          className="mb-6 p-4 sm:p-5 rounded-xl bg-[var(--vpl-accent-soft)] border border-[var(--vpl-border-gold)] space-y-2"
+          data-testid="atelier-remix-banner"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-[var(--vpl-accent)] shrink-0" aria-hidden="true" />
+              <span className="font-serif text-lg font-semibold text-[var(--vpl-text)]">
+                {t('lab.remixBannerTitle', {
+                  name: referenceContext.sourcePerfumeName,
+                  house: referenceContext.sourceHouse,
+                })}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={onDismissReferenceContext}
+              aria-label={dict.lab.remixBannerDismiss}
+              className="p-1 rounded text-[var(--vpl-text-muted)] hover:text-[var(--vpl-text)] cursor-pointer"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
+          <p className="text-xs text-[var(--vpl-text-body)] leading-relaxed">
+            {referenceContext.disclosureNote}
+          </p>
+          <div className="flex flex-wrap gap-x-5 gap-y-1 text-[11px] pt-1">
+            {referenceContext.mappedMaterials.length > 0 && (
+              <div>
+                <span className="font-mono text-[var(--vpl-accent)] me-1.5">
+                  {dict.lab.remixMappedLabel}
+                </span>
+                <span className="text-[var(--vpl-text-secondary)]">
+                  {referenceContext.mappedMaterials
+                    .map((m) => `${m.refNote} → ${m.labNoteName}`)
+                    .join(' · ')}
+                </span>
+              </div>
+            )}
+            {referenceContext.unmappedRefNotes.length > 0 && (
+              <div>
+                <span className="font-mono text-[var(--vpl-text-muted)] me-1.5">
+                  {dict.lab.remixUnmappedLabel}
+                </span>
+                <span dir="ltr" className="text-[var(--vpl-text-muted)]">
+                  {referenceContext.unmappedRefNotes.slice(0, 6).join(', ')}
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Mobile Compact Vessel Summary */}
       <div className="lg:hidden mb-5 p-3.5 rounded-xl bg-[var(--vpl-bg-card)] border border-[var(--vpl-border-gold)] flex items-center justify-between gap-3">
@@ -646,6 +716,83 @@ export const ApothecaryLab: React.FC<ApothecaryLabProps> = ({
                 );
               })}
             </div>
+          </div>
+
+          {/* Concise Live Formulation Evaluation Summary */}
+          <div
+            className="p-5 rounded-xl bg-[var(--vpl-bg-card)] border border-[var(--vpl-border-gold-soft)] space-y-3.5"
+            data-testid="lab-evaluation-summary"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-serif text-xl font-semibold text-[var(--vpl-text)]">
+                {dict.lab.evalSummaryTitle}
+              </h2>
+              <button
+                type="button"
+                onClick={onOpenEvaluation}
+                data-testid="lab-open-evaluation-btn"
+                className="inline-flex items-center gap-1 text-xs font-medium text-[var(--vpl-accent)] hover:underline cursor-pointer whitespace-nowrap"
+              >
+                <span>{dict.lab.evalSummaryOpenReport}</span>
+                <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180" aria-hidden="true" />
+              </button>
+            </div>
+
+            {evaluationReport.isEmpty ? (
+              <p className="text-xs text-[var(--vpl-text-muted)] leading-relaxed">
+                {dict.lab.evalEmptyHint}
+              </p>
+            ) : (
+              <>
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  {(
+                    [
+                      [
+                        dict.lab.evalStructuralShort,
+                        evaluationReport.structuralQuality.score,
+                        evaluationReport.structuralQuality.label,
+                      ],
+                      [
+                        dict.lab.evalHarmonyShort,
+                        evaluationReport.olfactoryHarmony.score,
+                        evaluationReport.olfactoryHarmony.label,
+                      ],
+                      [
+                        dict.lab.evalPerformanceShort,
+                        evaluationReport.formulationPerformance.score,
+                        evaluationReport.formulationPerformance.label,
+                      ],
+                    ] as const
+                  ).map(([lbl, score, evalLbl]) => (
+                    <div
+                      key={lbl}
+                      className="p-2.5 rounded-lg bg-[var(--vpl-bg-inset)] border border-[var(--vpl-border-subtle)]"
+                    >
+                      <div className="text-[10px] font-mono text-[var(--vpl-text-muted)] truncate">
+                        {lbl}
+                      </div>
+                      <div className="font-mono text-lg font-semibold text-[var(--vpl-accent)] tabular-nums mt-0.5">
+                        {formatNumber(score)}
+                      </div>
+                      <div className="text-[10px] text-[var(--vpl-text-subtle)] truncate">
+                        {getLocalizedEvaluationLabel(locale, evalLbl)}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {evaluationReport.personalPreference.fitScore !== null && (
+                  <div className="flex items-center justify-between text-xs pt-2 border-t border-[var(--vpl-border-subtle)]">
+                    <span className="text-[var(--vpl-text-muted)]">
+                      {dict.lab.evalPersonalFitShort}
+                    </span>
+                    <span className="font-mono font-semibold text-[var(--vpl-text)] tabular-nums">
+                      {formatNumber(evaluationReport.personalPreference.fitScore)}%
+                    </span>
+                  </div>
+                )}
+              </>
+            )}
           </div>
 
           {/* Primary Reveal CTA */}

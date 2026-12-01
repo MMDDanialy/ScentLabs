@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  BookOpen,
   BookmarkCheck,
   BookmarkPlus,
   ChevronDown,
@@ -11,11 +12,15 @@ import {
   ExternalLink,
   RefreshCw,
 } from 'lucide-react';
+import { computePassportAnalytics } from '../engine/passportAnalytics';
 import { useI18n } from '../i18n/I18nContext';
 import {
+  getLocalizedContextLevel,
   getLocalizedDeterministicCritique,
+  getLocalizedFamily,
   getLocalizedGender,
   getLocalizedGenderSource,
+  getLocalizedPassportAnalytics,
   interpolate,
 } from '../i18n/engineLocalization';
 import {
@@ -29,10 +34,13 @@ import type {
   MatchResult,
   PassportData,
   PerfumeGender,
+  ScentProfile,
 } from '../types/fragrance';
+import { PerfumeBottleArtwork } from './PerfumeBottleArtwork';
 
 interface RevealAndPassportProps {
   passport: PassportData;
+  scentProfile: ScentProfile | null;
   isDistilling: boolean;
   isCritiqueLoading: boolean;
   isMatchingGender: boolean;
@@ -47,6 +55,7 @@ interface RevealAndPassportProps {
   onRegenerateCritique: () => void;
   onRetryMatch: () => void;
   onSaveToLibrary: () => void;
+  onOpenPerfumeInLibrary: (perfumeId: string) => void;
   onReturnToLab: () => void;
 }
 
@@ -58,7 +67,11 @@ const GENDER_FILTER_OPTIONS: (PerfumeGender | 'all')[] = [
   'unknown',
 ];
 
-const MatchCardRow: React.FC<{ match: MatchResult; index: number }> = ({ match, index }) => {
+const MatchCardRow: React.FC<{
+  match: MatchResult;
+  index: number;
+  onOpenInLibrary: (perfumeId: string) => void;
+}> = ({ match, index, onOpenInLibrary }) => {
   const {
     locale,
     dict,
@@ -114,19 +127,32 @@ const MatchCardRow: React.FC<{ match: MatchResult; index: number }> = ({ match, 
 
   return (
     <div className="py-4 first:pt-2 last:pb-1 space-y-2.5" data-testid={`match-row-${match.perfume.id}`}>
-      <div className="flex items-baseline justify-between gap-4">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-            <span className="text-xs font-mono text-[var(--vpl-text-muted)] tabular-nums">
-              {formatNumber(index + 1, { minimumIntegerDigits: 2 })}
-            </span>
-            <span dir="ltr" className="font-serif text-xl font-semibold text-[var(--vpl-text)]">
-              {match.perfume.name}
-            </span>
-            <span dir="ltr" className="text-xs text-[var(--vpl-text-muted)]">
-              {metaParts.join(' · ')}
-            </span>
-          </div>
+      <div className="flex items-start justify-between gap-4">
+        <div className="flex items-start gap-3 min-w-0">
+          <PerfumeBottleArtwork
+            imageMeta={match.perfume.imageMeta}
+            perfumeName={match.perfume.name}
+            houseName={match.perfume.house}
+            size="xs"
+            className="mt-0.5"
+          />
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+              <span className="text-xs font-mono text-[var(--vpl-text-muted)] tabular-nums">
+                {formatNumber(index + 1, { minimumIntegerDigits: 2 })}
+              </span>
+              <button
+                type="button"
+                onClick={() => onOpenInLibrary(match.perfume.id)}
+                dir="ltr"
+                className="font-serif text-xl font-semibold text-[var(--vpl-text)] hover:text-[var(--vpl-accent)] transition-colors cursor-pointer text-start"
+              >
+                {match.perfume.name}
+              </button>
+              <span dir="ltr" className="text-xs text-[var(--vpl-text-muted)]">
+                {metaParts.join(' · ')}
+              </span>
+            </div>
 
           <div className="text-[11px] font-mono text-[var(--vpl-text-muted)] mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
             <span
@@ -182,6 +208,36 @@ const MatchCardRow: React.FC<{ match: MatchResult; index: number }> = ({ match, 
               </>
             )}
           </div>
+
+          {/* Separate Olfactory vs Occasion vs Atmosphere Badges */}
+          {match.occasionCompatibility && match.atmosphereCompatibility && (
+            <div className="flex flex-wrap items-center gap-1.5 mt-1.5 text-[10px] font-mono">
+              <span className="px-2 py-0.5 rounded bg-[var(--vpl-bg-inset)] border border-[var(--vpl-border)] text-[var(--vpl-accent)]">
+                {t('reveal.olfactoryBadge', { score: formatNumber(match.similarityScore) })}
+              </span>
+              <span
+                title={match.occasionReason}
+                className={`px-2 py-0.5 rounded border ${
+                  match.occasionCompatibility === 'strong'
+                    ? 'bg-[var(--vpl-accent-soft)] border-[var(--vpl-border-gold)] text-[var(--vpl-text)]'
+                    : 'bg-[var(--vpl-bg-inset)] border-[var(--vpl-border)] text-[var(--vpl-text-muted)]'
+                }`}
+              >
+                {dict.reveal.occasionBadge}: {getLocalizedContextLevel(locale, match.occasionCompatibility)}
+              </span>
+              <span
+                title={match.atmosphereReason}
+                className={`px-2 py-0.5 rounded border ${
+                  match.atmosphereCompatibility === 'strong'
+                    ? 'bg-[var(--vpl-accent-soft)] border-[var(--vpl-border-gold)] text-[var(--vpl-text)]'
+                    : 'bg-[var(--vpl-bg-inset)] border-[var(--vpl-border)] text-[var(--vpl-text-muted)]'
+                }`}
+              >
+                {dict.reveal.atmosphereBadge}: {getLocalizedContextLevel(locale, match.atmosphereCompatibility)}
+              </span>
+            </div>
+          )}
+          </div>
         </div>
 
         <div className="text-end shrink-0">
@@ -235,24 +291,36 @@ const MatchCardRow: React.FC<{ match: MatchResult; index: number }> = ({ match, 
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]">
-        <button
-          type="button"
-          onClick={() => setExpanded((prev) => !prev)}
-          aria-expanded={expanded}
-          className="inline-flex items-center gap-1.5 text-[var(--vpl-accent)] hover:underline font-medium cursor-pointer"
-        >
-          {expanded ? (
-            <>
-              <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{dict.reveal.hideProfileDetails}</span>
-            </>
-          ) : (
-            <>
-              <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{dict.reveal.openProfileDetails}</span>
-            </>
-          )}
-        </button>
+        <div className="flex flex-wrap items-center gap-4">
+          <button
+            type="button"
+            onClick={() => setExpanded((prev) => !prev)}
+            aria-expanded={expanded}
+            className="inline-flex items-center gap-1.5 text-[var(--vpl-accent)] hover:underline font-medium cursor-pointer"
+          >
+            {expanded ? (
+              <>
+                <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{dict.reveal.hideProfileDetails}</span>
+              </>
+            ) : (
+              <>
+                <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{dict.reveal.openProfileDetails}</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenInLibrary(match.perfume.id)}
+            data-testid={`open-match-library-${match.perfume.id}`}
+            className="inline-flex items-center gap-1.5 text-[var(--vpl-text-secondary)] hover:text-[var(--vpl-accent)] hover:underline font-medium cursor-pointer"
+          >
+            <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>{dict.reveal.openInLibrary}</span>
+          </button>
+        </div>
 
         {provenance && (
           <div className="flex flex-wrap items-center gap-3 text-[var(--vpl-text-subtle)]">
@@ -526,6 +594,7 @@ const MatchCardRow: React.FC<{ match: MatchResult; index: number }> = ({ match, 
 
 export const RevealAndPassport: React.FC<RevealAndPassportProps> = ({
   passport,
+  scentProfile,
   isDistilling,
   isCritiqueLoading,
   isMatchingGender,
@@ -540,6 +609,7 @@ export const RevealAndPassport: React.FC<RevealAndPassportProps> = ({
   onRegenerateCritique,
   onRetryMatch,
   onSaveToLibrary,
+  onOpenPerfumeInLibrary,
   onReturnToLab,
 }) => {
   const {
@@ -574,6 +644,15 @@ export const RevealAndPassport: React.FC<RevealAndPassportProps> = ({
     const timer = setTimeout(() => setExported(false), 2400);
     return () => clearTimeout(timer);
   }, [exported]);
+
+  const passportAnalytics = useMemo(
+    () => computePassportAnalytics(passport, scentProfile),
+    [passport, scentProfile]
+  );
+  const localizedAnalyticsCopy = useMemo(
+    () => getLocalizedPassportAnalytics(locale, passportAnalytics),
+    [locale, passportAnalytics]
+  );
 
   if (isDistilling) {
     return (
@@ -634,6 +713,18 @@ export const RevealAndPassport: React.FC<RevealAndPassportProps> = ({
   );
   const exploratory = passport.topMatches.filter((m) => m.matchTier === 'exploratory');
   const displayedExploratory = showAllExploratory ? exploratory : exploratory.slice(0, 3);
+
+  const hasActiveContextGrouping = Boolean(
+    passport.matchSummary?.activeOccasion &&
+      passport.matchSummary?.activeAtmosphere &&
+      passport.topMatches.some((m) => m.contextCompatibility === 'primary' || m.contextCompatibility === 'secondary')
+  );
+  const primaryContextMatches = passport.topMatches.filter(
+    (m) => m.contextCompatibility === 'primary'
+  );
+  const secondaryContextMatches = passport.topMatches.filter(
+    (m) => m.contextCompatibility !== 'primary'
+  );
 
   const displayedCritique =
     passport.critiqueSource === 'ai'
@@ -884,53 +975,127 @@ export const RevealAndPassport: React.FC<RevealAndPassportProps> = ({
                   </div>
                 )}
 
-                {strongAndModerate.length > 0 && (
-                  <div>
-                    <div className="text-[11px] font-mono uppercase tracking-wider text-[var(--vpl-accent)] mb-2">
-                      {t('reveal.primaryAlignments', {
-                        count: formatNumber(strongAndModerate.length),
-                      })}
-                    </div>
-                    <div className="divide-y divide-[var(--vpl-border)]">
-                      {strongAndModerate.map((match, idx) => (
-                        <MatchCardRow key={match.perfume.id} match={match} index={idx} />
-                      ))}
-                    </div>
-                  </div>
-                )}
+                {hasActiveContextGrouping ? (
+                  <div className="space-y-6">
+                    {primaryContextMatches.length > 0 && (
+                      <div data-testid="primary-context-matches">
+                        <div className="mb-2">
+                          <div className="text-[11px] font-mono uppercase tracking-wider text-[var(--vpl-accent)]">
+                            {t('reveal.primaryContextHeading', {
+                              count: formatNumber(primaryContextMatches.length),
+                            })}
+                          </div>
+                          <p className="text-[11px] text-[var(--vpl-text-muted)] mt-0.5">
+                            {t('reveal.primaryContextSub', {
+                              occasion:
+                                dict.discovery.occasionOptions[
+                                  passport.matchSummary!.activeOccasion!
+                                ]?.label ?? passport.matchSummary!.activeOccasion!,
+                              atmosphere:
+                                dict.discovery.atmosphereOptions[
+                                  passport.matchSummary!.activeAtmosphere!
+                                ]?.label ?? passport.matchSummary!.activeAtmosphere!,
+                            })}
+                          </p>
+                        </div>
+                        <div className="divide-y divide-[var(--vpl-border)]">
+                          {primaryContextMatches.map((match, idx) => (
+                            <MatchCardRow
+                              key={match.perfume.id}
+                              match={match}
+                              index={idx}
+                              onOpenInLibrary={onOpenPerfumeInLibrary}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    )}
 
-                {exploratory.length > 0 && (
-                  <div className="pt-2 border-t border-[var(--vpl-border)]">
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-[11px] font-mono uppercase tracking-wider text-[var(--vpl-text-muted)]">
-                        {t('reveal.exploratoryResemblances', {
-                          count: formatNumber(exploratory.length),
-                        })}
-                      </span>
-                      {exploratory.length > 3 && (
-                        <button
-                          type="button"
-                          onClick={() => setShowAllExploratory((v) => !v)}
-                          className="text-xs text-[var(--vpl-accent)] hover:underline cursor-pointer"
-                        >
-                          {showAllExploratory
-                            ? dict.reveal.showFewer
-                            : t('reveal.showAllExploratory', {
-                                count: formatNumber(exploratory.length),
-                              })}
-                        </button>
-                      )}
-                    </div>
-                    <div className="divide-y divide-[var(--vpl-border)]">
-                      {displayedExploratory.map((match, idx) => (
-                        <MatchCardRow
-                          key={match.perfume.id}
-                          match={match}
-                          index={strongAndModerate.length + idx}
-                        />
-                      ))}
-                    </div>
+                    {secondaryContextMatches.length > 0 && (
+                      <div
+                        className="pt-4 border-t border-[var(--vpl-border)]"
+                        data-testid="secondary-context-matches"
+                      >
+                        <div className="mb-2">
+                          <div className="text-[11px] font-mono uppercase tracking-wider text-[var(--vpl-text-muted)]">
+                            {t('reveal.secondaryContextHeading', {
+                              count: formatNumber(secondaryContextMatches.length),
+                            })}
+                          </div>
+                          <p className="text-[11px] text-[var(--vpl-text-muted)] mt-0.5">
+                            {dict.reveal.secondaryContextSub}
+                          </p>
+                        </div>
+                        <div className="divide-y divide-[var(--vpl-border)]">
+                          {secondaryContextMatches.map((match, idx) => (
+                            <MatchCardRow
+                              key={match.perfume.id}
+                              match={match}
+                              index={primaryContextMatches.length + idx}
+                              onOpenInLibrary={onOpenPerfumeInLibrary}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
+                ) : (
+                  <>
+                    {strongAndModerate.length > 0 && (
+                      <div>
+                        <div className="text-[11px] font-mono uppercase tracking-wider text-[var(--vpl-accent)] mb-2">
+                          {t('reveal.primaryAlignments', {
+                            count: formatNumber(strongAndModerate.length),
+                          })}
+                        </div>
+                        <div className="divide-y divide-[var(--vpl-border)]">
+                          {strongAndModerate.map((match, idx) => (
+                            <MatchCardRow
+                              key={match.perfume.id}
+                              match={match}
+                              index={idx}
+                              onOpenInLibrary={onOpenPerfumeInLibrary}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {exploratory.length > 0 && (
+                      <div className="pt-2 border-t border-[var(--vpl-border)]">
+                        <div className="flex items-center justify-between mb-2">
+                          <span className="text-[11px] font-mono uppercase tracking-wider text-[var(--vpl-text-muted)]">
+                            {t('reveal.exploratoryResemblances', {
+                              count: formatNumber(exploratory.length),
+                            })}
+                          </span>
+                          {exploratory.length > 3 && (
+                            <button
+                              type="button"
+                              onClick={() => setShowAllExploratory((v) => !v)}
+                              className="text-xs text-[var(--vpl-accent)] hover:underline cursor-pointer"
+                            >
+                              {showAllExploratory
+                                ? dict.reveal.showFewer
+                                : t('reveal.showAllExploratory', {
+                                    count: formatNumber(exploratory.length),
+                                  })}
+                            </button>
+                          )}
+                        </div>
+                        <div className="divide-y divide-[var(--vpl-border)]">
+                          {displayedExploratory.map((match, idx) => (
+                            <MatchCardRow
+                              key={match.perfume.id}
+                              match={match}
+                              index={strongAndModerate.length + idx}
+                              onOpenInLibrary={onOpenPerfumeInLibrary}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </>
                 )}
 
                 {strongAndModerate.length === 0 && exploratory.length === 0 && (
@@ -1052,22 +1217,172 @@ export const RevealAndPassport: React.FC<RevealAndPassportProps> = ({
                 })}
               </div>
 
-              {/* Closest Reference Line */}
-              {passport.topMatches[0] && (
-                <div className="p-3.5 rounded-lg bg-[var(--vpl-bg-inset)] border border-[var(--vpl-border)] flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="text-[10px] font-mono uppercase text-[var(--vpl-text-muted)]">
-                      {dict.reveal.closestMatchLabel}
+              {/* Olfactory Identity DNA Radar + Analytics */}
+              <div className="pt-3 border-t border-[var(--vpl-border)] space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="font-mono text-[10px] uppercase tracking-wider text-[var(--vpl-accent)]">
+                    {dict.reveal.passportDnaTitle}
+                  </div>
+                  <div className="text-[11px] font-serif font-semibold text-[var(--vpl-text)]">
+                    {localizedAnalyticsCopy.signatureHeadline}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
+                  {/* Compact 6-Axis Hexagon Radar SVG */}
+                  <div className="sm:col-span-5 flex justify-center">
+                    {(() => {
+                      const cx = 74;
+                      const cy = 74;
+                      const maxR = 46;
+                      const axes = passportAnalytics.dnaAxes;
+                      const pts = axes.map((axis, idx) => {
+                        const angle = (-Math.PI / 2) + (idx * 2 * Math.PI) / 6;
+                        const r = (Math.max(10, axis.value) / 100) * maxR;
+                        return {
+                          x: cx + r * Math.cos(angle),
+                          y: cy + r * Math.sin(angle),
+                          lx: cx + (maxR + 15) * Math.cos(angle),
+                          ly: cy + (maxR + 14) * Math.sin(angle),
+                          label: dict.lab.facets[axis.key],
+                          value: axis.value,
+                        };
+                      });
+                      const poly = pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+                      const ring = (scale: number) =>
+                        axes
+                          .map((_, idx) => {
+                            const angle = (-Math.PI / 2) + (idx * 2 * Math.PI) / 6;
+                            const r = maxR * scale;
+                            return `${(cx + r * Math.cos(angle)).toFixed(1)},${(cy + r * Math.sin(angle)).toFixed(1)}`;
+                          })
+                          .join(' ');
+                      return (
+                        <svg
+                          viewBox="0 0 148 148"
+                          className="w-36 h-36"
+                          role="img"
+                          aria-label={dict.reveal.passportDnaTitle}
+                        >
+                          {[0.33, 0.66, 1].map((s) => (
+                            <polygon
+                              key={s}
+                              points={ring(s)}
+                              fill="none"
+                              stroke="var(--vpl-border-gold-soft)"
+                              strokeWidth="0.8"
+                            />
+                          ))}
+                          {pts.map((p) => (
+                            <line
+                              key={p.label}
+                              x1={cx}
+                              y1={cy}
+                              x2={cx + (p.lx - cx) * 0.74}
+                              y2={cy + (p.ly - cy) * 0.74}
+                              stroke="var(--vpl-border-subtle)"
+                              strokeWidth="0.7"
+                            />
+                          ))}
+                          <polygon
+                            points={poly}
+                            fill="var(--vpl-accent)"
+                            fillOpacity="0.26"
+                            stroke="var(--vpl-accent)"
+                            strokeWidth="1.6"
+                          />
+                          {pts.map((p) => (
+                            <text
+                              key={p.label}
+                              x={p.lx}
+                              y={p.ly}
+                              textAnchor="middle"
+                              dominantBaseline="middle"
+                              fill="var(--vpl-text-muted)"
+                              fontSize="7.2"
+                            >
+                              {p.label}
+                            </text>
+                          ))}
+                        </svg>
+                      );
+                    })()}
+                  </div>
+
+                  {/* Preferred Families & Stylistic Interpretation */}
+                  <div className="sm:col-span-7 space-y-2.5 text-xs">
+                    <div>
+                      <div className="text-[10px] font-mono uppercase text-[var(--vpl-text-muted)] mb-1">
+                        {dict.reveal.passportPreferredFamiliesTitle}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {passportAnalytics.preferredFamilies.slice(0, 3).map((pf) => (
+                          <span
+                            key={pf.family}
+                            className="px-2 py-0.5 rounded bg-[var(--vpl-bg-inset)] border border-[var(--vpl-border-subtle)] text-[10px] font-mono text-[var(--vpl-text-secondary)] tabular-nums"
+                          >
+                            {getLocalizedFamily(locale, pf.family)} {formatNumber(pf.percentage)}%
+                          </span>
+                        ))}
+                      </div>
                     </div>
-                    <div
-                      dir="ltr"
-                      className="text-sm font-medium text-[var(--vpl-text)] truncate mt-0.5 text-start"
-                    >
-                      {passport.topMatches[0].perfume.name} ({passport.topMatches[0].perfume.house})
+
+                    <div>
+                      <div className="text-[10px] font-mono uppercase text-[var(--vpl-text-muted)] mb-0.5">
+                        {dict.reveal.passportStylisticTitle}
+                      </div>
+                      <p className="text-[11px] text-[var(--vpl-text-body)] leading-relaxed">
+                        {localizedAnalyticsCopy.stylisticInterpretation}
+                      </p>
                     </div>
                   </div>
-                  <div className="font-mono text-lg font-semibold text-[var(--vpl-accent)] tabular-nums shrink-0">
-                    {formatNumber(passport.topMatches[0].similarityScore)}%
+                </div>
+              </div>
+
+              {/* Top 3 Clickable Reference Matches */}
+              {passport.topMatches.length > 0 && (
+                <div className="pt-3 border-t border-[var(--vpl-border)] space-y-2">
+                  <div className="text-[10px] font-mono uppercase tracking-wider text-[var(--vpl-accent)]">
+                    {dict.reveal.passportTopMatchesTitle}
+                  </div>
+                  <div className="space-y-2" data-testid="passport-top-matches">
+                    {passport.topMatches.slice(0, 3).map((match, idx) => (
+                      <button
+                        key={match.perfume.id}
+                        type="button"
+                        onClick={() => onOpenPerfumeInLibrary(match.perfume.id)}
+                        data-testid={`passport-top-match-${match.perfume.id}`}
+                        className="w-full p-2.5 rounded-lg bg-[var(--vpl-bg-inset)] border border-[var(--vpl-border)] hover:border-[var(--vpl-accent)] transition-colors flex items-center justify-between gap-2.5 text-start cursor-pointer group"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <PerfumeBottleArtwork
+                            imageMeta={match.perfume.imageMeta}
+                            perfumeName={match.perfume.name}
+                            houseName={match.perfume.house}
+                            size="xs"
+                          />
+                          <div className="min-w-0">
+                            <div dir="ltr" className="text-xs font-semibold text-[var(--vpl-text)] group-hover:text-[var(--vpl-accent)] truncate text-start">
+                              {formatNumber(idx + 1)}. {match.perfume.name}
+                            </div>
+                            <div dir="ltr" className="text-[10px] text-[var(--vpl-text-muted)] truncate text-start">
+                              {match.perfume.house} · {match.perfume.family}
+                            </div>
+                            <div className="text-[10px] text-[var(--vpl-text-subtle)] truncate">
+                              {match.sharedNotes.slice(0, 2).join(', ') || match.sharedAccords.slice(0, 2).join(', ')}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="text-end shrink-0">
+                          <div className="font-mono text-sm font-semibold text-[var(--vpl-accent)] tabular-nums">
+                            {formatNumber(match.similarityScore)}%
+                          </div>
+                          <div className="text-[9px] font-mono text-[var(--vpl-text-muted)]">
+                            {dict.reveal.passportClickToInspect}
+                          </div>
+                        </div>
+                      </button>
+                    ))}
                   </div>
                 </div>
               )}

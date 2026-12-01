@@ -1,14 +1,19 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowRight, Check, RotateCcw, Sparkles } from 'lucide-react';
 import { ATELIER_PRESETS, FRAGRANCE_NOTES, OLFACTORY_FAMILIES } from '../data/catalog';
+import {
+  FRAGRANCE_ATMOSPHERES,
+  FRAGRANCE_OCCASIONS,
+} from '../engine/contextRecommendationEngine';
 import { buildScentProfile } from '../engine/formulationEngine';
 import { useI18n } from '../i18n/I18nContext';
 import { useTheme } from '../theme/ThemeContext';
 import type {
-  AtelierMood,
   AtelierPreset,
   BlendSelection,
   CatalogStats,
+  FragranceAtmosphere,
+  FragranceOccasion,
   IntensityPreference,
   OlfactoryFamily,
   ScentProfile,
@@ -21,13 +26,6 @@ interface DiscoveryFlowProps {
   onEnterLabDirect: () => void;
   onLoadPreset: (preset: AtelierPreset) => void;
 }
-
-const MOOD_VALUES: AtelierMood[] = [
-  'Daylight Atelier',
-  'Evening Noir',
-  'Botanical Solitude',
-  'Velvet Ceremony',
-];
 
 export const DiscoveryFlow: React.FC<DiscoveryFlowProps> = ({
   catalogStats,
@@ -54,7 +52,8 @@ export const DiscoveryFlow: React.FC<DiscoveryFlowProps> = ({
   ]);
   const [temperature, setTemperature] = useState<TemperaturePreference>('warm');
   const [intensity, setIntensity] = useState<IntensityPreference>('moderate');
-  const [mood, setMood] = useState<AtelierMood>('Evening Noir');
+  const [occasion, setOccasion] = useState<FragranceOccasion>('date');
+  const [atmosphere, setAtmosphere] = useState<FragranceAtmosphere>('luxury-elegant');
   const [heroImgError, setHeroImgError] = useState(false);
   const [botanicalImgError, setBotanicalImgError] = useState(false);
 
@@ -71,8 +70,16 @@ export const DiscoveryFlow: React.FC<DiscoveryFlowProps> = ({
   };
 
   const profile = useMemo(
-    () => buildScentProfile(selectedFamilies, temperature, intensity, mood, FRAGRANCE_NOTES),
-    [selectedFamilies, temperature, intensity, mood]
+    () =>
+      buildScentProfile(
+        selectedFamilies,
+        temperature,
+        intensity,
+        occasion,
+        atmosphere,
+        FRAGRANCE_NOTES
+      ),
+    [selectedFamilies, temperature, intensity, occasion, atmosphere]
   );
 
   const profileCopy = useMemo(() => getProfileCopy(profile), [getProfileCopy, profile]);
@@ -97,7 +104,8 @@ export const DiscoveryFlow: React.FC<DiscoveryFlowProps> = ({
     setSelectedFamilies(['Woody', 'Amber & Oriental']);
     setTemperature('warm');
     setIntensity('moderate');
-    setMood('Evening Noir');
+    setOccasion('date');
+    setAtmosphere('luxury-elegant');
   };
 
   return (
@@ -389,32 +397,91 @@ export const DiscoveryFlow: React.FC<DiscoveryFlowProps> = ({
               </div>
             </div>
 
-            {/* 3. Atmosphere & Occasion */}
+            {/* 4. Occasion (Single-select) */}
             <div>
-              <h3 className="text-sm font-semibold text-[var(--vpl-text)] mb-3">
-                {dict.discovery.step4Title}
-              </h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {MOOD_VALUES.map((moodValue) => {
-                  const active = mood === moodValue;
-                  const moodCopy = dict.discovery.moodOptions[moodValue];
+              <div className="mb-2.5">
+                <h3 className="text-sm font-semibold text-[var(--vpl-text)]">
+                  {dict.discovery.step4Title}
+                </h3>
+                <p className="text-xs text-[var(--vpl-text-muted)] mt-0.5">
+                  {dict.discovery.occasionHint}
+                </p>
+              </div>
+              <div
+                className="grid grid-cols-1 sm:grid-cols-3 gap-2.5"
+                role="group"
+                aria-label={dict.discovery.step4Title}
+              >
+                {FRAGRANCE_OCCASIONS.map((occ) => {
+                  const active = occasion === occ;
+                  const occCopy = dict.discovery.occasionOptions[occ];
                   return (
                     <button
-                      key={moodValue}
+                      key={occ}
                       type="button"
-                      onClick={() => setMood(moodValue)}
+                      onClick={() => setOccasion(occ)}
                       aria-pressed={active}
-                      className={`p-3.5 rounded-lg border text-start transition-colors cursor-pointer ${
+                      data-testid={`occasion-btn-${occ}`}
+                      className={`p-3 rounded-lg border text-start transition-colors cursor-pointer ${
                         active
                           ? 'bg-[var(--vpl-accent-soft)] border-[var(--vpl-accent)]'
                           : 'bg-[var(--vpl-bg-card)] border-[var(--vpl-border)] hover:border-[var(--vpl-border-strong)]'
                       }`}
                     >
-                      <div className="text-sm font-medium text-[var(--vpl-text)]">
-                        {moodCopy.label}
+                      <div className="text-xs font-semibold text-[var(--vpl-text)] flex items-center justify-between gap-1.5">
+                        <span>{occCopy.label}</span>
+                        {active && (
+                          <Check className="w-3.5 h-3.5 text-[var(--vpl-accent)] shrink-0" aria-hidden="true" />
+                        )}
                       </div>
-                      <div className="text-xs text-[var(--vpl-text-muted)] mt-0.5">
-                        {moodCopy.subtitle}
+                      <div className="text-[11px] text-[var(--vpl-text-muted)] mt-0.5 leading-snug">
+                        {occCopy.subtitle}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 5. Atmosphere (Single-select) */}
+            <div>
+              <div className="mb-2.5">
+                <h3 className="text-sm font-semibold text-[var(--vpl-text)]">
+                  {dict.discovery.step5Title}
+                </h3>
+                <p className="text-xs text-[var(--vpl-text-muted)] mt-0.5">
+                  {dict.discovery.atmosphereHint}
+                </p>
+              </div>
+              <div
+                className="grid grid-cols-1 sm:grid-cols-2 gap-2.5"
+                role="group"
+                aria-label={dict.discovery.step5Title}
+              >
+                {FRAGRANCE_ATMOSPHERES.map((atm) => {
+                  const active = atmosphere === atm;
+                  const atmCopy = dict.discovery.atmosphereOptions[atm];
+                  return (
+                    <button
+                      key={atm}
+                      type="button"
+                      onClick={() => setAtmosphere(atm)}
+                      aria-pressed={active}
+                      data-testid={`atmosphere-btn-${atm}`}
+                      className={`p-3 rounded-lg border text-start transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[var(--vpl-accent-soft)] border-[var(--vpl-accent)]'
+                          : 'bg-[var(--vpl-bg-card)] border-[var(--vpl-border)] hover:border-[var(--vpl-border-strong)]'
+                      }`}
+                    >
+                      <div className="text-xs font-semibold text-[var(--vpl-text)] flex items-center justify-between gap-1.5">
+                        <span>{atmCopy.label}</span>
+                        {active && (
+                          <Check className="w-3.5 h-3.5 text-[var(--vpl-accent)] shrink-0" aria-hidden="true" />
+                        )}
+                      </div>
+                      <div className="text-[11px] text-[var(--vpl-text-muted)] mt-0.5 leading-snug">
+                        {atmCopy.subtitle}
                       </div>
                     </button>
                   );
@@ -424,7 +491,7 @@ export const DiscoveryFlow: React.FC<DiscoveryFlowProps> = ({
           </div>
 
           {/* Live Scent Identity Profile Card */}
-          <div className="lg:col-span-5 rounded-xl bg-[var(--vpl-bg-card)] border border-[var(--vpl-border-gold)] overflow-hidden">
+          <div className="lg:col-span-5 rounded-xl bg-[var(--vpl-bg-card)] border border-[var(--vpl-border-gold)] overflow-hidden lg:sticky lg:top-24">
             <div className="h-44 relative bg-[#1A1612]">
               {!botanicalImgError ? (
                 <img
@@ -449,6 +516,12 @@ export const DiscoveryFlow: React.FC<DiscoveryFlowProps> = ({
             </div>
 
             <div className="p-5 sm:p-6 space-y-5">
+              <div className="text-[11px] font-mono text-[var(--vpl-accent)]">
+                {t('discovery.contextSummaryLine', {
+                  occasion: dict.discovery.occasionOptions[occasion].label,
+                  atmosphere: dict.discovery.atmosphereOptions[atmosphere].label,
+                })}
+              </div>
               <p className="text-sm text-[var(--vpl-text-body)] leading-relaxed">
                 {profileCopy.summary}
               </p>

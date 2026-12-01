@@ -1,3 +1,4 @@
+import { computePassportAnalytics } from '../engine/passportAnalytics';
 import {
   formatLocaleDate,
   formatLocaleNumber,
@@ -7,11 +8,12 @@ import {
   getLocalizedFamily,
   getLocalizedGender,
   getLocalizedNoteNameByIdOrName,
+  getLocalizedPassportAnalytics,
   interpolate,
 } from '../i18n/engineLocalization';
 import type { Locale } from '../i18n/types';
 import type { ResolvedTheme } from '../theme/ThemeContext';
-import type { PassportData } from '../types/fragrance';
+import type { PassportData, PerfumeImageMetadata } from '../types/fragrance';
 
 export function formatPassportSummary(passport: PassportData, locale: Locale = 'en'): string {
   const dict = getDictionary(locale);
@@ -64,6 +66,13 @@ export function formatPassportSummary(passport: PassportData, locale: Locale = '
         )
       : passport.editorialCritique;
 
+  const analytics = computePassportAnalytics(passport);
+  const localizedAnalytics = getLocalizedPassportAnalytics(locale, analytics);
+  const prefFamLine = analytics.preferredFamilies
+    .slice(0, 3)
+    .map((f) => `${getLocalizedFamily(locale, f.family)} (${pct(f.percentage)})`)
+    .join(locale === 'fa' ? '، ' : ', ');
+
   return [
     exp.summaryTitle,
     interpolate(exp.summaryAlchemist, {
@@ -80,6 +89,8 @@ export function formatPassportSummary(passport: PassportData, locale: Locale = '
       heart: n(passport.balance.pyramid.heart),
       base: n(passport.balance.pyramid.base),
     }),
+    `${exp.stylisticHeader}: ${localizedAnalytics.signatureHeadline} — ${localizedAnalytics.stylisticInterpretation}`,
+    prefFamLine ? `${exp.preferredFamiliesHeader}: ${prefFamLine}` : '',
     interpolate(exp.summaryPyramid, { top, heart, base }),
     ...matchLines,
     `${exp.archiveNoteHeader}: ${critiqueText}`,
@@ -177,6 +188,49 @@ function loadBrandSymbolImage(): Promise<HTMLImageElement | null> {
   });
 }
 
+function drawCanvasBottleSilhouette(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  imageMeta: PerfumeImageMetadata | undefined,
+  accentColor: string
+) {
+  const tint = imageMeta?.glassTintHex ?? '#B89B6A';
+  const cap = imageMeta?.capToneHex ?? '#8E7346';
+
+  ctx.save();
+  ctx.strokeStyle = accentColor;
+  ctx.lineWidth = 1.2;
+
+  // Cap
+  const capW = w * 0.36;
+  const capH = h * 0.16;
+  ctx.fillStyle = cap;
+  ctx.fillRect(x + (w - capW) / 2, y + 2, capW, capH);
+
+  // Body
+  const bodyX = x + w * 0.18;
+  const bodyY = y + capH + 6;
+  const bodyW = w * 0.64;
+  const bodyH = h - capH - 10;
+
+  ctx.fillStyle = `${tint}44`;
+  ctx.beginPath();
+  ctx.roundRect(bodyX, bodyY, bodyW, bodyH, 5);
+  ctx.fill();
+  ctx.stroke();
+
+  // Liquid fill inside bottle
+  ctx.fillStyle = `${tint}B8`;
+  ctx.beginPath();
+  ctx.roundRect(bodyX + 2, bodyY + bodyH * 0.32, bodyW - 4, bodyH * 0.65, 3);
+  ctx.fill();
+
+  ctx.restore();
+}
+
 export async function exportPassportToPng(
   passport: PassportData,
   locale: Locale = 'en',
@@ -184,7 +238,7 @@ export async function exportPassportToPng(
 ): Promise<boolean> {
   try {
     const width = 1200;
-    const height = 1660;
+    const height = 2240;
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
@@ -321,7 +375,7 @@ export async function exportPassportToPng(
       titleText,
       anchorX,
       280,
-      width - 300,
+      width - 340,
       80,
       2
     );
@@ -421,71 +475,187 @@ export async function exportPassportToPng(
       cursorY += 16;
     }
 
-    // Closest reference match box
-    const matchY = Math.min(Math.max(cursorY + 14, 930), 1020);
+    // Olfactory Identity DNA & Analytics Box
+    const analytics = computePassportAnalytics(passport);
+    const locAnalytics = getLocalizedPassportAnalytics(locale, analytics);
+    const dnaBoxY = Math.max(cursorY + 8, 860);
+    const dnaBoxH = 295;
+
     ctx.fillStyle = palette.cardBg;
-    ctx.fillRect(104, matchY, width - 208, 224);
+    ctx.fillRect(104, dnaBoxY, width - 208, dnaBoxH);
+    ctx.strokeStyle = palette.borderInner;
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(104, dnaBoxY, width - 208, dnaBoxH);
+
+    // Hexagon radar diagram on left/right depending on RTL
+    const radarCx = isRtl ? width - 255 : 255;
+    const radarCy = dnaBoxY + 152;
+    const radarR = 88;
+    const prevDir = ctx.direction;
+    const prevAlign = ctx.textAlign;
+
+    ctx.save();
+    for (const scale of [0.33, 0.66, 1]) {
+      ctx.beginPath();
+      analytics.dnaAxes.forEach((_, idx) => {
+        const angle = -Math.PI / 2 + (idx * 2 * Math.PI) / 6;
+        const px = radarCx + radarR * scale * Math.cos(angle);
+        const py = radarCy + radarR * scale * Math.sin(angle);
+        if (idx === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      ctx.closePath();
+      ctx.strokeStyle = palette.borderInner;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    ctx.beginPath();
+    analytics.dnaAxes.forEach((axis, idx) => {
+      const angle = -Math.PI / 2 + (idx * 2 * Math.PI) / 6;
+      const r = (Math.max(10, axis.value) / 100) * radarR;
+      const px = radarCx + r * Math.cos(angle);
+      const py = radarCy + r * Math.sin(angle);
+      if (idx === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    });
+    ctx.closePath();
+    ctx.fillStyle = isLight ? 'rgba(139, 99, 36, 0.24)' : 'rgba(212, 175, 110, 0.26)';
+    ctx.fill();
+    ctx.strokeStyle = palette.accent;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.direction = 'ltr';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = palette.textMuted;
+    ctx.font = `500 13px ${sansFont}`;
+    analytics.dnaAxes.forEach((axis, idx) => {
+      const angle = -Math.PI / 2 + (idx * 2 * Math.PI) / 6;
+      const lx = radarCx + (radarR + 24) * Math.cos(angle);
+      const ly = radarCy + (radarR + 18) * Math.sin(angle);
+      ctx.fillText(dict.lab.facets[axis.key], lx, ly + 4);
+    });
+    ctx.restore();
+    ctx.direction = prevDir;
+    ctx.textAlign = prevAlign;
+
+    // DNA Right/Left Copy
+    const dnaCopyX = isRtl ? width - 440 : 440;
+    ctx.fillStyle = palette.accent;
+    ctx.font = `500 16px ${monoFont}`;
+    ctx.fillText(`${exp.dnaHeader}  ·  ${locAnalytics.signatureHeadline}`, dnaCopyX, dnaBoxY + 42);
+
+    ctx.fillStyle = palette.text;
+    ctx.font = `500 19px ${sansFont}`;
+    const famStr = analytics.preferredFamilies
+      .slice(0, 3)
+      .map((f) => `${getLocalizedFamily(locale, f.family)} (${pct(f.percentage)})`)
+      .join('  ·  ');
+    ctx.fillText(`${exp.preferredFamiliesHeader}: ${famStr}`, dnaCopyX, dnaBoxY + 84);
+
+    ctx.fillStyle = palette.textSecondary;
+    ctx.font = `400 19px ${sansFont}`;
+    wrapCanvasText(
+      ctx,
+      locAnalytics.stylisticInterpretation,
+      dnaCopyX,
+      dnaBoxY + 126,
+      width - 570,
+      27,
+      5
+    );
+
+    // Top 3 Algorithmic Reference Matches Box
+    const matchesTopY = dnaBoxY + dnaBoxH + 26;
+    const topThree = passport.topMatches.slice(0, 3);
+    const rowHeight = 128;
+    const matchBoxH = 68 + Math.max(1, topThree.length) * rowHeight;
+
+    ctx.fillStyle = palette.cardBg;
+    ctx.fillRect(104, matchesTopY, width - 208, matchBoxH);
     ctx.strokeStyle = palette.borderOuter;
     ctx.lineWidth = 1.5;
-    ctx.strokeRect(104, matchY, width - 208, 224);
+    ctx.strokeRect(104, matchesTopY, width - 208, matchBoxH);
 
-    const topMatch = passport.topMatches[0];
     const boxAnchorX = isRtl ? width - 136 : 136;
-    const scoreAnchorX = isRtl ? 196 : width - 220;
+    const scoreAnchorX = isRtl ? 190 : width - 190;
 
     ctx.fillStyle = palette.accent;
     ctx.font = `500 17px ${monoFont}`;
-    ctx.fillText(exp.similarityEstimateHeader, boxAnchorX, matchY + 40);
+    ctx.fillText(exp.topMatchesHeader, boxAnchorX, matchesTopY + 40);
 
-    if (topMatch) {
-      const matchTitleText = `${topMatch.perfume.name} — ${topMatch.perfume.house}`;
-      const prevMatchDir = ctx.direction;
-      ctx.direction = isRtl && /[\u0600-\u06FF]/.test(matchTitleText) ? 'rtl' : 'ltr';
-      ctx.fillStyle = palette.text;
-      ctx.font = `600 32px ${serifFont}`;
-      wrapCanvasText(
-        ctx,
-        matchTitleText,
-        boxAnchorX,
-        matchY + 86,
-        width - 420,
-        38,
-        1
-      );
-      ctx.direction = prevMatchDir;
-
-      ctx.fillStyle = palette.accent;
-      ctx.font = `600 32px ${monoFont}`;
-      ctx.fillText(pct(topMatch.similarityScore), scoreAnchorX, matchY + 86);
-
+    if (topThree.length === 0) {
       ctx.fillStyle = palette.textMuted;
-      ctx.font = `400 18px ${sansFont}`;
-      const confLine =
-        topMatch.confidenceReliable && topMatch.confidenceScore !== null
-          ? interpolate(dict.reveal.confidenceLabel, { score: n(topMatch.confidenceScore) })
-          : dict.reveal.confidenceInsufficient;
-      const metaBadges = `${getLocalizedGender(locale, topMatch.perfume.gender)}  ·  ${interpolate(dict.reveal.weightedAlignmentBadge, { score: n(topMatch.weightedNoteAlignment) })}  ·  ${confLine}`;
-      ctx.fillText(metaBadges, boxAnchorX, matchY + 122);
-
-      ctx.fillStyle = palette.textSecondary;
       ctx.font = `400 20px ${sansFont}`;
-      const sharedItems = topMatch.sharedNotes
-        .map((sn) => getLocalizedNoteNameByIdOrName(locale, sn))
-        .join(isRtl ? '، ' : ', ');
-      const sharedAccords = topMatch.sharedAccords
-        .map((sa) => getLocalizedAccord(locale, sa))
-        .join(isRtl ? '، ' : ', ');
-      const sharedLine =
-        topMatch.sharedNotes.length > 0
-          ? interpolate(exp.sharedNotesPrefix, { items: sharedItems })
-          : interpolate(exp.sharedAccordsPrefix, {
-              items: sharedAccords || dict.reveal.accordsFallback,
-            });
-      wrapCanvasText(ctx, sharedLine, boxAnchorX, matchY + 160, width - 272, 28, 2);
+      ctx.fillText(dict.reveal.lowMatchNotice, boxAnchorX, matchesTopY + 95);
+    } else {
+      topThree.forEach((m, idx) => {
+        const ry = matchesTopY + 62 + idx * rowHeight;
+        if (idx > 0) {
+          ctx.strokeStyle = palette.borderInner;
+          ctx.beginPath();
+          ctx.moveTo(132, ry - 8);
+          ctx.lineTo(width - 132, ry - 8);
+          ctx.stroke();
+        }
+
+        const bottleX = isRtl ? width - 198 : 132;
+        drawCanvasBottleSilhouette(ctx, bottleX, ry + 6, 60, 96, m.perfume.imageMeta, palette.accent);
+
+        const rowTextX = isRtl ? width - 220 : 212;
+        const rankLabel = `${n(idx + 1)}. `;
+        ctx.fillStyle = palette.accent;
+        ctx.font = `600 22px ${monoFont}`;
+        ctx.fillText(rankLabel, rowTextX, ry + 32);
+        const rankWidth = ctx.measureText(rankLabel).width + 4;
+        const nameX = isRtl ? rowTextX - rankWidth : rowTextX + rankWidth;
+        const matchTitleText = `${m.perfume.name} — ${m.perfume.house}`;
+        const prevMatchDir = ctx.direction;
+        ctx.direction = 'ltr';
+        ctx.fillStyle = palette.text;
+        ctx.font = `600 24px ${serifFont}`;
+        wrapCanvasText(ctx, matchTitleText, nameX, ry + 32, width - 520, 30, 1);
+        ctx.direction = prevMatchDir;
+
+        ctx.fillStyle = palette.accent;
+        ctx.font = `600 26px ${monoFont}`;
+        ctx.fillText(pct(m.similarityScore), scoreAnchorX, ry + 32);
+
+        ctx.fillStyle = palette.textMuted;
+        ctx.font = `400 16px ${sansFont}`;
+        const confLine =
+          m.confidenceReliable && m.confidenceScore !== null
+            ? interpolate(dict.reveal.confidenceLabel, { score: n(m.confidenceScore) })
+            : dict.reveal.confidenceInsufficient;
+        ctx.fillText(
+          `${m.perfume.family}  ·  ${getLocalizedGender(locale, m.perfume.gender)}  ·  ${confLine}`,
+          rowTextX,
+          ry + 62
+        );
+
+        ctx.fillStyle = palette.textSecondary;
+        ctx.font = `400 16px ${sansFont}`;
+        const sharedItems = m.sharedNotes
+          .slice(0, 4)
+          .map((sn) => getLocalizedNoteNameByIdOrName(locale, sn))
+          .join(isRtl ? '، ' : ', ');
+        const sharedAccords = m.sharedAccords
+          .slice(0, 3)
+          .map((sa) => getLocalizedAccord(locale, sa))
+          .join(isRtl ? '، ' : ', ');
+        const sharedLine =
+          m.sharedNotes.length > 0
+            ? interpolate(exp.sharedNotesPrefix, { items: sharedItems })
+            : interpolate(exp.sharedAccordsPrefix, {
+                items: sharedAccords || dict.reveal.accordsFallback,
+              });
+        wrapCanvasText(ctx, sharedLine, rowTextX, ry + 92, width - 380, 22, 1);
+      });
     }
 
-    // Editorial note (dynamically sized to fit available space cleanly above footer divider)
-    const critY = matchY + 258;
+    // Editorial note
+    const critY = matchesTopY + matchBoxH + 38;
     ctx.fillStyle = palette.accent;
     ctx.font = `500 17px ${monoFont}`;
     const sourceBadge =
@@ -511,9 +681,9 @@ export async function exportPassportToPng(
 
     ctx.fillStyle = palette.textSecondary;
     ctx.font = `400 19px ${sansFont}`;
-    const critiqueStartY = critY + 32;
-    const maxCritiqueLines = Math.max(6, Math.floor((height - 138 - critiqueStartY) / 27));
-    wrapCanvasText(ctx, displayCritique, anchorX, critiqueStartY, width - 208, 27, maxCritiqueLines);
+    const critiqueStartY = critY + 34;
+    const maxCritiqueLines = Math.max(4, Math.floor((height - 138 - critiqueStartY) / 28));
+    wrapCanvasText(ctx, displayCritique, anchorX, critiqueStartY, width - 208, 28, maxCritiqueLines);
 
     // Honest footer disclaimer
     ctx.strokeStyle = palette.borderInner;

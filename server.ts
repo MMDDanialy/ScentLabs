@@ -5,11 +5,19 @@ import dotenv from "dotenv";
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import { FRAGRANCE_NOTES } from "./src/data/catalog";
 import { getCatalogRepository } from "./src/server/catalogRepository";
+import {
+  FRAGRANCE_ATMOSPHERES,
+  FRAGRANCE_OCCASIONS,
+} from "./src/engine/contextRecommendationEngine";
+import { evaluateComposition } from "./src/engine/evaluationEngine";
 import type {
   AdminImportRecordInput,
   BlendSelection,
   DataCompletenessStatus,
+  FragranceAtmosphere,
+  FragranceOccasion,
   PerfumeGender,
+  ScentProfile,
 } from "./src/types/fragrance";
 
 dotenv.config();
@@ -21,6 +29,8 @@ interface MatchRequestBody {
   selection?: BlendSelection;
   limit?: number;
   gender?: PerfumeGender | "all";
+  occasion?: string;
+  atmosphere?: string;
 }
 
 function parseGenderParam(raw: unknown): PerfumeGender | "all" {
@@ -33,6 +43,20 @@ function parseGenderParam(raw: unknown): PerfumeGender | "all" {
     return raw;
   }
   return "all";
+}
+
+function parseOccasionParam(raw: unknown): FragranceOccasion | undefined {
+  if (typeof raw === "string" && (FRAGRANCE_OCCASIONS as string[]).includes(raw)) {
+    return raw as FragranceOccasion;
+  }
+  return undefined;
+}
+
+function parseAtmosphereParam(raw: unknown): FragranceAtmosphere | undefined {
+  if (typeof raw === "string" && (FRAGRANCE_ATMOSPHERES as string[]).includes(raw)) {
+    return raw as FragranceAtmosphere;
+  }
+  return undefined;
 }
 
 const critiqueCache = new Map<string, { critique: string; model: string; createdAt: number }>();
@@ -107,11 +131,143 @@ async function startServer() {
 
     const limit = typeof body.limit === "number" ? body.limit : 8;
     const gender = parseGenderParam(body.gender);
+    const occasion = parseOccasionParam(body.occasion);
+    const atmosphere = parseAtmosphereParam(body.atmosphere);
     const response = catalogRepo.match(sanitizedSelection, FRAGRANCE_NOTES, {
       limit,
       gender,
+      occasion,
+      atmosphere,
     });
     res.json(response);
+  });
+
+  // Public Fragrance Library search, filter & detail endpoints
+  app.get("/api/library/perfumes", (req: Request, res: Response) => {
+    const page = Number(req.query.page ?? 1);
+    const limit = Number(req.query.limit ?? 18);
+    const q = typeof req.query.q === "string" ? req.query.q : "";
+    const house = typeof req.query.house === "string" ? req.query.house : "";
+    const family = typeof req.query.family === "string" ? req.query.family : "";
+    const note = typeof req.query.note === "string" ? req.query.note : "";
+    const gender = parseGenderParam(req.query.gender);
+
+    const result = catalogRepo.queryLibrary({
+      page: Number.isFinite(page) ? page : 1,
+      limit: Number.isFinite(limit) ? limit : 18,
+      q,
+      house,
+      family,
+      note,
+      gender,
+    });
+    res.setHeader("Cache-Control", "public, max-age=60");
+    res.json(result);
+  });
+
+  app.get("/api/library/perfumes/:id", (req: Request, res: Response) => {
+    const id = String(req.params.id ?? "").trim();
+    if (!id) {
+      res.status(400).json({ error: "Perfume ID is required." });
+      return;
+    }
+    const perfume = catalogRepo.getPerfumeById(id);
+    if (!perfume) {
+      res.status(404).json({ error: "Reference perfume not found in catalog." });
+      return;
+    }
+    res.setHeader("Cache-Control", "public, max-age=120");
+    res.json({
+      perfume,
+      attribution: {
+        name: "Scento Perfume Database (CC BY 4.0)",
+        url: "https://www.scento.com/perfume-database",
+        license: "CC BY 4.0",
+      },
+    });
+  });
+
+  // Grounded Formulation Evaluation endpoint (deterministic engine + optional grounded AI commentary)
+  app.post("/api/evaluation", async (req: Request, res: Response) => {
+    const body = req.body as {
+      selection?: BlendSelection;
+      scentProfile?: ScentProfile | null;
+      locale?: "en" | "fa";
+      includeAi?: boolean;
+    };
+
+    if (!body || !body.selection || typeof body.selection !== "object") {
+      res.status(400).json({ error: "A valid blend selection object is required." });
+      return;
+    }
+
+    const sanitizedSelection: BlendSelection = {};
+    for (const [noteId, rawCount] of Object.entries(body.selection)) {
+      const count = Number(rawCount);
+      if (Number.isFinite(count) && count > 0) {
+        sanitizedSelection[noteId] = Math.min(200, Math.floor(count));
+      }
+    }
+
+    const report = evaluateComposition(
+      sanitizedSelection,
+      FRAGRANCE_NOTES,
+      body.scentProfile ?? null
+    );
+
+    if (!body.includeAi || report.isEmpty) {
+      res.json({ report, aiStatus: "deterministic" });
+      return;
+    }
+
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey || apiKey === "MY_GEMINI_API_KEY") {
+      res.json({ report, aiStatus: "deterministic" });
+      return;
+    }
+
+    try {
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+      });
+      const isFa = body.locale === "fa";
+      const prompt = [
+        isFa
+          ? "Write a concise 2-sentence perfumery formulation specialist takeaway in refined Persian (فارسی) strictly summarizing the technical scores and risks below."
+          : "Write a concise 2-sentence perfumery formulation specialist takeaway strictly summarizing the technical scores and risks below.",
+        `Structural Quality: ${report.structuralQuality.score}/100 (${report.structuralQuality.explanation})`,
+        `Olfactory Harmony: ${report.olfactoryHarmony.score}/100 (${report.olfactoryHarmony.explanation})`,
+        `Formulation Performance: ${report.formulationPerformance.score}/100 (Volatility ${report.formulationPerformance.volatilityIndex}, Tenacity proxy ${report.formulationPerformance.longevityProxy}, Intensity ${report.formulationPerformance.odorIntensityIndex})`,
+        `Strengths: ${report.specialistAnalysis.worksWell.join("; ") || "none"}`,
+        `Risks: ${report.specialistAnalysis.structuralRisks.join("; ") || "none"}`,
+        "Strictly do NOT invent wear-time hours, IFRA compliance, or commercial perfume names.",
+      ].join("\n");
+
+      const aiResp = await ai.models.generateContent({
+        model: "gemini-4-hydrogen",
+        contents: prompt,
+        config: {
+          systemInstruction:
+            "You are a senior fragrance formulation chemist interpreting deterministic lab metrics. Never fabricate wear-time hours, IFRA claims, or external perfume names.",
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      });
+      const commentary = aiResp.text?.trim();
+      if (
+        commentary &&
+        commentary.length >= 25 &&
+        commentary.length <= 900 &&
+        !/\b(IFRA|lasts\s+\d+\s*(hours?|hrs?))\b/i.test(commentary)
+      ) {
+        report.aiCommentary = commentary;
+        report.aiCommentaryStatus = "ai-live";
+      }
+    } catch {
+      // Deterministic evaluation report remains authoritative and complete
+    }
+
+    res.json({ report, aiStatus: report.aiCommentaryStatus ?? "deterministic" });
   });
 
   // Admin catalog stats & paginated browser

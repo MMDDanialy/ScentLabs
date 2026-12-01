@@ -87,6 +87,35 @@ export interface PerfumeProvenance {
   verifiedAt: string;
 }
 
+export interface HouseMetadata {
+  id: string;
+  name: string;
+  country: string;
+  founded: number | null;
+  type: string;
+  portrait: string;
+  perfumeCount: number | null;
+  url: string;
+}
+
+export type BottleSilhouette =
+  | 'flacon-classic'
+  | 'flacon-tall'
+  | 'flacon-apothecary'
+  | 'flacon-decanted';
+
+export interface PerfumeImageMetadata {
+  status: 'verified-official' | 'vector-placeholder';
+  src?: string;
+  webpSrc?: string;
+  avifSrc?: string;
+  alt: string;
+  sourceLabel?: string;
+  bottleSilhouette: BottleSilhouette;
+  glassTintHex: string;
+  capToneHex: string;
+}
+
 export interface ReferencePerfume {
   id: string;
   name: string;
@@ -111,11 +140,14 @@ export interface ReferencePerfume {
   baseCanonicalIds: string[];
   mood: string[];
   seasons: string[];
+  timesOfDay: string[];
   description: string;
   completeness: DataCompletenessStatus;
   pyramidComplete: boolean;
   popularityRank?: number | null;
   provenance: PerfumeProvenance;
+  houseMeta?: HouseMetadata;
+  imageMeta?: PerfumeImageMetadata;
   facets?: FacetProfile;
 }
 
@@ -164,6 +196,9 @@ export interface BalanceReport {
 }
 
 export type MatchStrengthTier = 'strong' | 'moderate' | 'exploratory';
+
+export type ContextCompatibilityGroup = 'primary' | 'secondary' | 'neutral';
+export type ContextCompatibilityLevel = 'strong' | 'moderate' | 'weak' | 'insufficient-data';
 
 export interface MatchedNoteDetail {
   noteName: string;
@@ -223,12 +258,26 @@ export interface MatchResult {
   keyDifferences: string[];
   explanation: string;
   scoreBreakdown?: MatchScoreBreakdown;
+  contextCompatibility?: ContextCompatibilityGroup;
+  occasionCompatibility?: ContextCompatibilityLevel;
+  atmosphereCompatibility?: ContextCompatibilityLevel;
+  occasionReason?: string;
+  atmosphereReason?: string;
+  verifiedContextFacts?: {
+    timesOfDay: string[];
+    seasons: string[];
+    derivedNote: string;
+  };
 }
 
 export interface MatchApiResponse {
   matches: MatchResult[];
   strongMatches: MatchResult[];
   exploratoryMatches: MatchResult[];
+  primaryMatches?: MatchResult[];
+  secondaryMatches?: MatchResult[];
+  activeOccasion?: FragranceOccasion;
+  activeAtmosphere?: FragranceAtmosphere;
   lowMatchNotice: string | null;
   searchedCount: number;
   candidateCount: number;
@@ -275,6 +324,21 @@ export interface AdminCatalogPage {
   limit: number;
 }
 
+export interface LibraryFacets {
+  houses: string[];
+  families: string[];
+  notes: { id: string; label: string; count: number }[];
+}
+
+export interface LibraryCatalogResponse {
+  items: ReferencePerfume[];
+  totalFiltered: number;
+  totalCatalog: number;
+  page: number;
+  limit: number;
+  facets: LibraryFacets;
+}
+
 export interface AdminImportRecordInput {
   id?: string;
   name: string;
@@ -308,6 +372,28 @@ export interface AdminImportResult {
 
 export type TemperaturePreference = 'fresh' | 'balanced' | 'warm';
 export type IntensityPreference = 'sheer' | 'moderate' | 'opulent';
+
+export type FragranceOccasion =
+  | 'everyday'
+  | 'workplace'
+  | 'professional'
+  | 'date'
+  | 'party'
+  | 'formal'
+  | 'ceremony'
+  | 'travel'
+  | 'active';
+
+export type FragranceAtmosphere =
+  | 'luxury-elegant'
+  | 'romantic'
+  | 'mysterious-dark'
+  | 'fresh-energetic'
+  | 'calm-relaxing'
+  | 'minimalist-clean'
+  | 'classic-refined';
+
+/** Legacy mood field preserved for backward-compatibility with existing saved library records */
 export type AtelierMood =
   | 'Daylight Atelier'
   | 'Evening Noir'
@@ -318,7 +404,9 @@ export interface ScentProfile {
   preferredFamilies: OlfactoryFamily[];
   temperaturePreference: TemperaturePreference;
   intensityPreference: IntensityPreference;
-  mood: AtelierMood;
+  occasion: FragranceOccasion;
+  atmosphere: FragranceAtmosphere;
+  mood?: AtelierMood;
   recommendedNoteIds: string[];
   label: string;
   summary: string;
@@ -329,6 +417,102 @@ export interface AtelierPreset {
   name: string;
   subtitle: string;
   selection: BlendSelection;
+}
+
+export interface AtelierReferenceContext {
+  sourcePerfumeId: string;
+  sourcePerfumeName: string;
+  sourceHouse: string;
+  sourceFamily: string;
+  documentedPyramidComplete: boolean;
+  mappedMaterials: {
+    refNote: string;
+    labNoteId: string;
+    labNoteName: string;
+    drops: number;
+    matchType: 'exact' | 'related';
+  }[];
+  unmappedRefNotes: string[];
+  disclosureNote: string;
+}
+
+export type EvaluationLabel =
+  | 'Exemplary'
+  | 'Balanced'
+  | 'Focused'
+  | 'Experimental'
+  | 'Needs Attention';
+
+export interface EvaluationDimensionReport {
+  score: number;
+  label: EvaluationLabel;
+  explanation: string;
+  strengths: string[];
+  weaknesses: string[];
+  methodologyNote: string;
+}
+
+export interface EvaluationRecommendation {
+  id: string;
+  noteId: string;
+  noteName: string;
+  layer: NoteLayer;
+  action: 'increase' | 'decrease' | 'introduce' | 'rebalance';
+  suggestedDeltaDrops?: number;
+  rationale: string;
+}
+
+export interface PersonalPreferenceEvaluation {
+  fitScore: number | null;
+  alignmentTier: 'high-fit' | 'moderate-fit' | 'divergent' | 'no-profile';
+  summary: string;
+  matchedDimensions: string[];
+  divergentDimensions: string[];
+  independenceNote: string;
+}
+
+export interface FormulationEvaluationReport {
+  isEmpty: boolean;
+  overallSummary: string;
+  artisticIntentionality: {
+    detected: boolean;
+    archetype:
+      | 'classic-three-tier'
+      | 'soliflore-study'
+      | 'minimalist-monolith'
+      | 'avant-garde-contrast'
+      | 'unfinished-sketch';
+    note: string;
+  };
+  structuralQuality: EvaluationDimensionReport;
+  olfactoryHarmony: EvaluationDimensionReport;
+  formulationPerformance: EvaluationDimensionReport & {
+    volatilityIndex: number;
+    longevityProxy: number;
+    odorIntensityIndex: number;
+    concentrationAssumptionNote: string;
+  };
+  specialistAnalysis: {
+    worksWell: string[];
+    structuralRisks: string[];
+    dominantMaterials: {
+      noteId: string;
+      noteName: string;
+      share: number;
+      intensityImpact: number;
+    }[];
+    underrepresentedMaterials: {
+      noteId: string;
+      noteName: string;
+      share: number;
+    }[];
+    potentialConflicts: string[];
+    limitations: string[];
+  };
+  recommendations: EvaluationRecommendation[];
+  personalPreference: PersonalPreferenceEvaluation;
+  aiCommentary?: string;
+  aiCommentaryStatus?: 'ai-live' | 'ai-cached' | 'deterministic';
 }
 
 export type CritiqueStatus =
@@ -352,6 +536,8 @@ export interface PassportData {
     candidateCount: number;
     genderFilteredCount?: number;
     activeGenderFilter?: PerfumeGender | 'all';
+    activeOccasion?: FragranceOccasion;
+    activeAtmosphere?: FragranceAtmosphere;
     lowMatchNotice: string | null;
     attributionName: string;
     attributionUrl: string;
@@ -367,4 +553,4 @@ export interface PassportData {
   schemaVersion?: number;
 }
 
-export type AppStage = 'discovery' | 'lab' | 'reveal';
+export type AppStage = 'discovery' | 'library' | 'lab' | 'evaluation' | 'reveal';

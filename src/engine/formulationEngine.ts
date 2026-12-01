@@ -5,7 +5,9 @@ import type {
   BalanceSeverity,
   BlendSelection,
   FacetProfile,
+  FragranceAtmosphere,
   FragranceNote,
+  FragranceOccasion,
   IntensityPreference,
   MatchResult,
   NormalizedNoteEntry,
@@ -15,6 +17,13 @@ import type {
   ScentProfile,
   TemperaturePreference,
 } from '../types/fragrance';
+import {
+  ATMOSPHERE_LABELS,
+  OCCASION_LABELS,
+  inferLegacyMoodFromContext,
+  mapLegacyMoodToContext,
+  scoreNoteForContext,
+} from './contextRecommendationEngine';
 import { calculateVesselLiquidAppearance } from './materialColorEngine';
 
 function clamp(val: number, min: number, max: number): number {
@@ -350,30 +359,65 @@ export function buildScentProfile(
   preferredFamilies: OlfactoryFamily[],
   temperaturePreference: TemperaturePreference,
   intensityPreference: IntensityPreference,
+  occasion: FragranceOccasion,
+  atmosphere: FragranceAtmosphere,
+  notes: FragranceNote[]
+): ScentProfile;
+export function buildScentProfile(
+  preferredFamilies: OlfactoryFamily[],
+  temperaturePreference: TemperaturePreference,
+  intensityPreference: IntensityPreference,
   mood: AtelierMood,
   notes: FragranceNote[]
+): ScentProfile;
+export function buildScentProfile(
+  preferredFamilies: OlfactoryFamily[],
+  temperaturePreference: TemperaturePreference,
+  intensityPreference: IntensityPreference,
+  occasionOrMood: FragranceOccasion | AtelierMood,
+  notesOrAtmosphere: FragranceAtmosphere | FragranceNote[],
+  maybeNotes?: FragranceNote[]
 ): ScentProfile {
+  let occasion: FragranceOccasion;
+  let atmosphere: FragranceAtmosphere;
+  let notes: FragranceNote[];
+
+  if (Array.isArray(notesOrAtmosphere)) {
+    const mapped = mapLegacyMoodToContext(occasionOrMood as AtelierMood);
+    occasion = mapped.occasion;
+    atmosphere = mapped.atmosphere;
+    notes = notesOrAtmosphere;
+  } else {
+    occasion = occasionOrMood as FragranceOccasion;
+    atmosphere = notesOrAtmosphere;
+    notes = maybeNotes ?? [];
+  }
+
+  const mood = inferLegacyMoodFromContext(occasion, atmosphere);
   const famSet = new Set(preferredFamilies);
 
   const scored = notes.map((note) => {
     let score = 0;
-    if (famSet.has(note.family)) score += 45;
+    if (famSet.has(note.family)) score += 36;
 
     if (temperaturePreference === 'fresh') {
-      score += note.facets.freshness * 0.4 - note.facets.warmth * 0.15;
+      score += note.facets.freshness * 0.36 - note.facets.warmth * 0.14;
     } else if (temperaturePreference === 'warm') {
-      score += note.facets.warmth * 0.4 - note.facets.freshness * 0.1;
+      score += note.facets.warmth * 0.36 - note.facets.freshness * 0.1;
     } else {
-      score += 20;
+      score += 18;
     }
 
     if (intensityPreference === 'sheer') {
-      score += (100 - note.intensity) * 0.25;
+      score += (100 - note.intensity) * 0.22;
     } else if (intensityPreference === 'opulent') {
-      score += note.intensity * 0.25;
+      score += note.intensity * 0.22;
     } else {
       score += 12;
     }
+
+    // Meaningful independent contribution from Occasion and Atmosphere
+    score += scoreNoteForContext(note, occasion, atmosphere);
 
     return { note, score };
   });
@@ -385,7 +429,6 @@ export function buildScentProfile(
       .map((s) => s.note);
 
     const chosen: FragranceNote[] = [];
-    const seenFamilies = new Set<OlfactoryFamily>();
 
     // First pass: pick highest scoring note from distinct selected families
     for (const fam of preferredFamilies) {
@@ -393,11 +436,10 @@ export function buildScentProfile(
       const match = candidates.find((c) => c.family === fam && !chosen.includes(c));
       if (match) {
         chosen.push(match);
-        seenFamilies.add(match.family);
       }
     }
 
-    // Second pass: fill remaining slots with highest overall scores
+    // Second pass: fill remaining slots with highest overall context + preference scores
     for (const c of candidates) {
       if (chosen.length >= count) break;
       if (!chosen.includes(c)) {
@@ -424,14 +466,19 @@ export function buildScentProfile(
       ? 'Amber-Warmed'
       : 'Equilibrium';
 
+  const occasionText = OCCASION_LABELS[occasion] ?? occasion;
+  const atmosphereText = ATMOSPHERE_LABELS[atmosphere] ?? atmosphere;
+
   return {
     preferredFamilies,
     temperaturePreference,
     intensityPreference,
+    occasion,
+    atmosphere,
     mood,
     recommendedNoteIds: recommended.map((n) => n.id),
     label: `${tempLabel} · ${familyText}`,
-    summary: `Tailored for ${mood} with a ${intensityPreference} presence across ${familyText.toLowerCase()} accords.`,
+    summary: `Calibrated for ${occasionText} occasions and a ${atmosphereText} atmosphere with ${intensityPreference} presence across ${familyText.toLowerCase()} accords.`,
   };
 }
 

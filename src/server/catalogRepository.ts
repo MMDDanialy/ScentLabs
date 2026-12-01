@@ -8,7 +8,12 @@ import type {
   BlendSelection,
   CatalogStats,
   DataCompletenessStatus,
+  FragranceAtmosphere,
   FragranceNote,
+  FragranceOccasion,
+  HouseMetadata,
+  LibraryCatalogResponse,
+  LibraryFacets,
   MatchApiResponse,
   PerfumeGender,
   ReferencePerfume,
@@ -24,6 +29,7 @@ import {
   matchCompositionAgainstCatalog,
 } from '../engine/similarityEngine';
 import { classifyPerfumeGender } from './genderClassifier';
+import { PerfumeImageService } from './perfumeImageService';
 
 interface RawScentoPerfume {
   id?: string;
@@ -93,11 +99,15 @@ function classifyCompleteness(
 export class CatalogRepository {
   private readonly dataDir: string;
   private readonly customFilePath: string;
+  private readonly imageService: PerfumeImageService;
   private normalizer: NoteNormalizer;
   private perfumes: ReferencePerfume[] = [];
+  private perfumeById = new Map<string, ReferencePerfume>();
   private dedupMap = new Map<string, number>();
   private index: CatalogIndex;
   private houseSet = new Set<string>();
+  private housesById = new Map<string, HouseMetadata>();
+  private housesByName = new Map<string, HouseMetadata>();
   private normalizedCatalogNotes = new Set<string>();
   private duplicateCount = 0;
   private failedImports = 0;
@@ -106,6 +116,7 @@ export class CatalogRepository {
   constructor(dataDir = path.resolve(process.cwd(), 'data')) {
     this.dataDir = dataDir;
     this.customFilePath = path.join(this.dataDir, 'custom_perfumes.json');
+    this.imageService = new PerfumeImageService(dataDir);
     this.normalizer = new NoteNormalizer([]);
     this.index = buildCatalogIndex([], this.normalizer);
   }
@@ -118,8 +129,11 @@ export class CatalogRepository {
     const datapackagePath = path.join(scentoDir, 'datapackage.json');
 
     this.perfumes = [];
+    this.perfumeById.clear();
     this.dedupMap.clear();
     this.houseSet.clear();
+    this.housesById.clear();
+    this.housesByName.clear();
     this.normalizedCatalogNotes.clear();
     this.duplicateCount = 0;
     this.failedImports = 0;
@@ -134,8 +148,25 @@ export class CatalogRepository {
     if (fs.existsSync(housesPath)) {
       const rows = parseCsvRows(fs.readFileSync(housesPath, 'utf8'));
       for (let i = 1; i < rows.length; i++) {
-        const name = (rows[i][1] ?? '').trim();
-        if (name) this.houseSet.add(normalizeNoteKey(name));
+        const row = rows[i];
+        const id = (row[0] ?? '').trim();
+        const name = (row[1] ?? '').trim();
+        if (!name) continue;
+        this.houseSet.add(normalizeNoteKey(name));
+        const foundedRaw = Number(row[3] ?? '');
+        const countRaw = Number(row[6] ?? '');
+        const meta: HouseMetadata = {
+          id,
+          name,
+          country: (row[2] ?? '').trim(),
+          founded: Number.isFinite(foundedRaw) && foundedRaw > 1600 ? foundedRaw : null,
+          type: (row[4] ?? '').trim(),
+          portrait: (row[5] ?? '').trim(),
+          perfumeCount: Number.isFinite(countRaw) && countRaw > 0 ? countRaw : null,
+          url: (row[7] ?? '').trim(),
+        };
+        if (id) this.housesById.set(id, meta);
+        this.housesByName.set(normalizeNoteKey(name), meta);
       }
     }
 
@@ -267,7 +298,11 @@ export class CatalogRepository {
       explicitGender: raw.gender ?? null,
     });
 
-    return {
+    const houseMeta =
+      (raw.house_id ? this.housesById.get(raw.house_id) : undefined) ??
+      this.housesByName.get(normalizeNoteKey(house));
+
+    const record: ReferencePerfume = {
       id,
       name,
       house,
@@ -294,6 +329,9 @@ export class CatalogRepository {
       seasons: Array.isArray(raw.seasons)
         ? raw.seasons.map((s) => s.trim()).filter(Boolean)
         : [],
+      timesOfDay: Array.isArray(raw.times_of_day)
+        ? raw.times_of_day.map((t) => t.trim()).filter(Boolean)
+        : [],
       description,
       completeness,
       pyramidComplete,
@@ -306,7 +344,10 @@ export class CatalogRepository {
         sourceId: id,
         verifiedAt,
       },
+      houseMeta,
     };
+    record.imageMeta = this.imageService.resolveForPerfume(record);
+    return record;
   }
 
   private ingestRawRecord(
@@ -334,6 +375,7 @@ export class CatalogRepository {
 
     const idx = this.perfumes.length;
     this.perfumes.push(normalized);
+    this.perfumeById.set(normalized.id, normalized);
     this.dedupMap.set(key, idx);
     this.houseSet.add(normalizeNoteKey(normalized.house));
     for (const cid of normalized.canonicalNoteIds) {
@@ -349,7 +391,12 @@ export class CatalogRepository {
   public match(
     selection: BlendSelection,
     notes: FragranceNote[],
-    options: { limit?: number; gender?: PerfumeGender | 'all' } = {}
+    options: {
+      limit?: number;
+      gender?: PerfumeGender | 'all';
+      occasion?: FragranceOccasion;
+      atmosphere?: FragranceAtmosphere;
+    } = {}
   ): MatchApiResponse {
     return matchCompositionAgainstCatalog(
       selection,
@@ -538,6 +585,107 @@ export class CatalogRepository {
       totalFiltered: filtered.length,
       page,
       limit,
+    };
+  }
+
+  public getPerfumeById(id: string): ReferencePerfume | null {
+    return this.perfumeById.get(id) ?? null;
+  }
+
+  public getLibraryFacets(): LibraryFacets {
+    const houseSet = new Set<string>();
+    const familySet = new Set<string>();
+    const noteCountMap = new Map<string, { id: string; label: string; count: number }>();
+
+    for (const p of this.perfumes) {
+      if (p.house) houseSet.add(p.house);
+      if (p.family) familySet.add(p.family);
+      const seenInPerfume = new Set<string>();
+      for (const cid of p.canonicalNoteIds) {
+        if (seenInPerfume.has(cid)) continue;
+        seenInPerfume.add(cid);
+        const existing = noteCountMap.get(cid);
+        if (existing) {
+          existing.count += 1;
+        } else {
+          const mat = this.normalizer.getMaterial(cid);
+          const label =
+            mat?.name ??
+            cid
+              .split('-')
+              .map((s) => s.charAt(0).toUpperCase() + s.slice(1))
+              .join(' ');
+          noteCountMap.set(cid, { id: cid, label, count: 1 });
+        }
+      }
+    }
+
+    return {
+      houses: Array.from(houseSet).sort((a, b) => a.localeCompare(b)),
+      families: Array.from(familySet).sort((a, b) => a.localeCompare(b)),
+      notes: Array.from(noteCountMap.values())
+        .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
+        .slice(0, 120),
+    };
+  }
+
+  public queryLibrary(params: {
+    page?: number;
+    limit?: number;
+    q?: string;
+    house?: string;
+    family?: string;
+    note?: string;
+    gender?: PerfumeGender | 'all';
+  }): LibraryCatalogResponse {
+    const page = Math.max(1, params.page ?? 1);
+    const limit = Math.min(48, Math.max(6, params.limit ?? 18));
+    const q = (params.q ?? '').trim().toLowerCase();
+    const house = (params.house ?? '').trim().toLowerCase();
+    const family = (params.family ?? '').trim().toLowerCase();
+    const noteRaw = (params.note ?? '').trim();
+    const gender = params.gender ?? 'all';
+    const noteCanonical = noteRaw ? this.normalizer.resolve(noteRaw).canonicalId : '';
+
+    const filtered = this.perfumes.filter((p) => {
+      if (gender !== 'all' && p.gender !== gender) return false;
+      if (house && p.house.toLowerCase() !== house) return false;
+      if (
+        family &&
+        p.family.toLowerCase() !== family &&
+        (p.secondaryFamily ?? '').toLowerCase() !== family
+      ) {
+        return false;
+      }
+      if (noteRaw) {
+        const matchesCanon = p.canonicalNoteIds.includes(noteCanonical);
+        const matchesRaw = p.allNoteNames.some((n) =>
+          n.toLowerCase().includes(noteRaw.toLowerCase())
+        );
+        if (!matchesCanon && !matchesRaw) return false;
+      }
+      if (q) {
+        const hay = `${p.name} ${p.house} ${p.family} ${p.secondaryFamily ?? ''} ${p.accords.join(' ')} ${p.allNoteNames.join(' ')}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    filtered.sort((a, b) => {
+      const rankA = a.popularityRank ?? 99999;
+      const rankB = b.popularityRank ?? 99999;
+      if (rankA !== rankB) return rankA - rankB;
+      return a.name.localeCompare(b.name);
+    });
+
+    const start = (page - 1) * limit;
+    return {
+      items: filtered.slice(start, start + limit),
+      totalFiltered: filtered.length,
+      totalCatalog: this.perfumes.length,
+      page,
+      limit,
+      facets: this.getLibraryFacets(),
     };
   }
 

@@ -3,6 +3,9 @@ import type {
   BalanceDiagnostic,
   BalanceReport,
   BlendSelection,
+  ContextCompatibilityLevel,
+  EvaluationLabel,
+  FormulationEvaluationReport,
   FragranceNote,
   GenderClassificationSource,
   MatchResult,
@@ -11,6 +14,7 @@ import type {
   PerfumeGender,
   ScentProfile,
 } from '../types/fragrance';
+import type { PassportAnalytics, StylisticArchetypeId } from '../engine/passportAnalytics';
 import { generateCompositionTitle } from '../engine/formulationEngine';
 import { en } from './en';
 import { fa } from './fa';
@@ -273,12 +277,17 @@ export function getLocalizedScentProfile(
       : 'متعادل';
   const topFamilies = profile.preferredFamilies.slice(0, 2).map((f) => getLocalizedFamily(locale, f));
   const famText = topFamilies.length > 0 ? topFamilies.join(' / ') : 'چندوجهی';
-  const moodLabel = dict.discovery.moodOptions[profile.mood]?.label ?? profile.mood;
+  const occasionLabel =
+    dict.discovery.occasionOptions[profile.occasion]?.label ??
+    (profile.mood ? dict.discovery.moodOptions[profile.mood]?.label : undefined) ??
+    profile.occasion;
+  const atmosphereLabel =
+    dict.discovery.atmosphereOptions[profile.atmosphere]?.label ?? profile.atmosphere;
   const intensityLabel = dict.discovery.intensityOptions[profile.intensityPreference];
 
   return {
     label: `${tempLabel} · ${famText}`,
-    summary: `طراحی‌شده برای حال‌وهوای «${moodLabel}» با حضور ${intensityLabel} در محور آکوردهای ${famText}.`,
+    summary: `طراحی‌شده برای موقعیت «${occasionLabel}» با اتمسفر «${atmosphereLabel}» و حضور ${intensityLabel} در محور ${famText}.`,
   };
 }
 
@@ -477,3 +486,163 @@ export function getLocalizedCompositionTitle(
   }
   return `${motif} ${lead}`;
 }
+
+export function getLocalizedEvaluationLabel(locale: Locale, label: EvaluationLabel): string {
+  return getDictionary(locale).evaluationPage.labels[label] ?? label;
+}
+
+export function getLocalizedContextLevel(
+  locale: Locale,
+  level: ContextCompatibilityLevel
+): string {
+  return getDictionary(locale).reveal.contextLevels[level] ?? level;
+}
+
+export function getLocalizedEvaluationReport(
+  locale: Locale,
+  report: FormulationEvaluationReport
+): {
+  overallSummary: string;
+  archetypeLabel: string;
+  archetypeNote: string;
+  structuralExplanation: string;
+  harmonyExplanation: string;
+  performanceExplanation: string;
+  structuralMethodology: string;
+  harmonyMethodology: string;
+  performanceMethodology: string;
+  concentrationNote: string;
+  personalSummary: string;
+  personalIndependenceNote: string;
+  limitations: string[];
+} {
+  if (locale === 'en') {
+    const archetypeTitles: Record<FormulationEvaluationReport['artisticIntentionality']['archetype'], string> = {
+      'classic-three-tier': 'Classic 3-Tier Pyramid',
+      'soliflore-study': 'Soliflore Study',
+      'minimalist-monolith': 'Minimalist Palette',
+      'avant-garde-contrast': 'Avant-Garde Contrast',
+      'unfinished-sketch': 'Directional Single-Tier Sketch',
+    };
+    return {
+      overallSummary: report.overallSummary,
+      archetypeLabel: archetypeTitles[report.artisticIntentionality.archetype],
+      archetypeNote: report.artisticIntentionality.note,
+      structuralExplanation: report.structuralQuality.explanation,
+      harmonyExplanation: report.olfactoryHarmony.explanation,
+      performanceExplanation: report.formulationPerformance.explanation,
+      structuralMethodology: report.structuralQuality.methodologyNote,
+      harmonyMethodology: report.olfactoryHarmony.methodologyNote,
+      performanceMethodology: report.formulationPerformance.methodologyNote,
+      concentrationNote: report.formulationPerformance.concentrationAssumptionNote,
+      personalSummary: report.personalPreference.summary,
+      personalIndependenceNote: report.personalPreference.independenceNote,
+      limitations: report.specialistAnalysis.limitations,
+    };
+  }
+
+  const n = (v: number) => formatLocaleNumber('fa', v);
+  const archetypeTitlesFa: Record<FormulationEvaluationReport['artisticIntentionality']['archetype'], string> = {
+    'classic-three-tier': 'هرم سه‌لایه کلاسیک',
+    'soliflore-study': 'مطالعه تک‌نت (سولیفلور)',
+    'minimalist-monolith': 'پالت مینیمالیستی متمرکز',
+    'avant-garde-contrast': 'کنتراست آوانگارد',
+    'unfinished-sketch': 'طرح اولیه تک‌لایه',
+  };
+  const archetypeNotesFa: Record<FormulationEvaluationReport['artisticIntentionality']['archetype'], string> = {
+    'classic-three-tier': 'هرم کلاسیک سه‌لایه با سیر تکامل آغازین، میانی و پایه.',
+    'soliflore-study': 'مطالعه تک‌ماده‌ای سولیفلور — بر اساس شفافیت ارزیابی می‌شود و به دلیل تک‌نت بودن جریمه نمی‌شود.',
+    'minimalist-monolith': 'ترکیب مینیمالیستی متمرکز با پالت محدود در چند لایه.',
+    'avant-garde-contrast': 'تنش آگاهانه و پرکنتراست میان طراوت معدنی/مرکباتی و دود، چوب خشک یا گلبرگ‌های متراکم.',
+    'unfinished-sketch': 'تمرکز تک‌لایه — به‌عنوان اتود جهت‌دار قابل قبول است اما تحول عمودی هرم را ندارد.',
+  };
+
+  const avg = Math.round(
+    (report.structuralQuality.score +
+      report.olfactoryHarmony.score +
+      report.formulationPerformance.score) /
+      3
+  );
+  const overallSummary = report.isEmpty
+    ? 'برای دریافت ارزیابی فنی کامل، مواد معطر را در آزمایشگاه به ظرف اضافه کنید.'
+    : avg >= 78
+    ? `فرمولاسیون دقیق و خوش‌ساخت (${n(report.structuralQuality.score)} ساختار · ${n(report.olfactoryHarmony.score)} هماهنگی · ${n(report.formulationPerformance.score)} عملکرد).`
+    : avg >= 60
+    ? 'فرمولی توانمند با نقاط قوت مشخص و فرصت‌های هدفمند برای پالایش دقیق‌تر.'
+    : 'ترکیب در مرحله اولیه یا با تمرکز شدید یک‌طرفه که با لایه‌بندی متوازن‌تر تقویت می‌شود.';
+
+  const personalSummary =
+    report.personalPreference.alignmentTier === 'no-profile'
+      ? 'بخش کشف هویت بویایی را تکمیل کنید تا این فرمول با موقعیت، اتمسفر و سلیقه شخصی شما سنجیده شود.'
+      : report.personalPreference.alignmentTier === 'high-fit'
+      ? `انطباق بالای سلیقه شخصی (${n(report.personalPreference.fitScore ?? 0)}٪): هم‌راستا با پالت، گرما و موقعیت انتخابی شما.`
+      : report.personalPreference.alignmentTier === 'moderate-fit'
+      ? `انطباق متوسط سلیقه شخصی (${n(report.personalPreference.fitScore ?? 0)}٪): در کنار اشتراک با پروفایل شما، مسیرهای تازه‌ای را کاوش می‌کند.`
+      : `فاصله از سلیقه شخصی (${n(report.personalPreference.fitScore ?? 0)}٪): از نظر فنی مستقل است اما با پروفایل فعلی کشف بویایی فاصله دارد.`;
+
+  return {
+    overallSummary,
+    archetypeLabel: archetypeTitlesFa[report.artisticIntentionality.archetype],
+    archetypeNote: archetypeNotesFa[report.artisticIntentionality.archetype],
+    structuralExplanation: report.isEmpty
+      ? 'هیچ ماده‌ای برای سنجش توزیع هرم یا پایداری پایه در ظرف نیست.'
+      : `کیفیت ساختاری ${n(report.structuralQuality.score)} از ۱۰۰ بر اساس پوشش لایه‌ها و لنگر پایه محاسبه شد.`,
+    harmonyExplanation: report.isEmpty
+      ? 'آکوردی برای تحلیل پیوستگی یا تضاد وجوه بویایی وجود ندارد.'
+      : `هماهنگی بویایی ${n(report.olfactoryHarmony.score)} از ۱۰۰ بر پایه توازن شدت مواد و پیوستگی آکوردها.`,
+    performanceExplanation: report.isEmpty
+      ? 'شاخص‌های فرّاریت، پایداری و شدت بو نیازمند دست‌کم یک قطره فعال هستند.'
+      : `فرّاریت وزنی ${n(report.formulationPerformance.volatilityIndex)} از ۱۰۰، پایداری پایه ${n(report.formulationPerformance.longevityProxy)} از ۱۰۰ و شدت ذاتی ${n(report.formulationPerformance.odorIntensityIndex)} از ۱۰۰.`,
+    structuralMethodology:
+      'توزیع عمودی هرم، گرادیان فرّاریت در آغازین/میانی/پایه، سهم تثبیت‌کننده و تمرکز پالت را بدون جریمه مطالعات مینیمالیستی می‌سنجد.',
+    harmonyMethodology:
+      'پیوستگی آکوردها، ریسک غلبه ماده پُرقدرت (سهم × شدت)، تعادل گرما/شیرینی و وضوح نت‌های ظریف را ارزیابی می‌کند.',
+    performanceMethodology:
+      'سرعت تبخیر آغازین (فرّاریت)، شاخص ماندگاری پایه (پایداری) و شدت ذاتی رایحه را صراحتاً از هم جدا می‌کند.',
+    concentrationNote:
+      'فقط بر اساس نسبت‌های نسبی کنسانتره محاسبه شده است؛ ساعت ماندگاری واقعی به درصد رقیق‌سازی نهایی (EdT/EdP/Extrait)، حلال، محدودیت‌های IFRA و شیمی پوست بستگی دارد.',
+    personalSummary,
+    personalIndependenceNote:
+      'امتیاز تناسب سلیقه شخصی هرگز امتیازهای فنی ساختار، هماهنگی یا عملکرد را افزایش یا کاهش نمی‌دهد.',
+    limitations: [
+      'سهم‌های قطره مجازی نسبت کنسانتره را مدل می‌کنند، نه درصد الکل یا غلظت اسپری نهایی.',
+      'فشار بخار واقعی، سقف آلرژن‌های IFRA و اکسیداسیون عمل‌آوری خارج از این مدل مجازی هستند.',
+    ],
+  };
+}
+
+export function getLocalizedPassportAnalytics(
+  locale: Locale,
+  analytics: PassportAnalytics
+): { signatureHeadline: string; stylisticInterpretation: string } {
+  if (locale === 'en') {
+    return {
+      signatureHeadline: analytics.signatureHeadline,
+      stylisticInterpretation: analytics.stylisticInterpretation,
+    };
+  }
+  const headlinesFa: Record<StylisticArchetypeId, string> = {
+    'smoked-avant-garde': 'آوانگارد معدنی و دودی',
+    'chiaroscuro-resin': 'کنتراست رزین و چوب شبانه',
+    'velvet-floral': 'معماری گلی مخملی',
+    'luminous-colonnade': 'ایوان مرکباتی-گیاهی درخشان',
+    'minimalist-equilibrium': 'تعادل معماری و پوستی',
+  };
+  const interpretationsFa: Record<StylisticArchetypeId, string> = {
+    'smoked-avant-garde':
+      'گرایش به سایه‌های تراش‌خورده، چوب‌های دودی و تضادهای گیاهی ترد با فاصله‌گیری آگاهانه از شیرینی متداول.',
+    'chiaroscuro-resin':
+      'تمایل به درخشش کهربا، گرمای ادویه‌ای و چوب‌های کم‌فرّار برای بافت شبانه و خشک‌شدن عمیق.',
+    'velvet-floral':
+      'محوریت گلبرگ‌های مخملی در چارچوب ساختار پودری یا چوبی، با پیوند میان وقار کلاسیک و غنای حسی.',
+    'luminous-colonnade':
+      'ترجیح مرکبات شفاف مدیترانه‌ای، آروماتیک‌های خنک و وضوح معدنی با شروعی درخشان.',
+    'minimalist-equilibrium':
+      'توازن ظریف میان وجوه تمیز و ساختار کنترل‌شده با اولویت وقار سنجیده به‌جای نمایش اغراق‌آمیز.',
+  };
+  return {
+    signatureHeadline: headlinesFa[analytics.archetypeId],
+    stylisticInterpretation: interpretationsFa[analytics.archetypeId],
+  };
+}
+
